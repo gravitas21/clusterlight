@@ -1,0 +1,134 @@
+"""Checks that every clusterlight patch still applies to Doga's current scripts,
+plus unit checks of the pieces that do arithmetic.
+
+    python -m pytest -q tests/          or          python tests/test_clusterlight.py
+Doga's repository: $DOGA, else ~/dogacassum/cassum26, else ~/Desktop/cac/dogacassum/cassum26.
+It is only read (sources are compiled from text; no bytecode is written).
+If her code changes, the failing test names the patch whose anchor moved.
+"""
+import itertools
+import os
+import sys
+
+import numpy as np
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+import doga_run as d  # noqa: E402
+
+DOGA = next((p for p in (os.environ.get("DOGA"), os.path.expanduser("~/dogacassum/cassum26"),
+                         os.path.expanduser("~/Desktop/cac/dogacassum/cassum26"))
+             if p and os.path.isdir(p)), None)
+
+
+def _src(step):
+    assert DOGA, "Doga's repository not found; set DOGA=/path/to/cassum26"
+    return d.split_main(open(os.path.join(DOGA, d.STEPS[step])).read())
+
+
+def test_image_patches_every_combination():
+    head, _ = _src("image")
+    n = 0
+    for (proj, al, fov, pm, fld, dr, wc, sv, ba, av) in itertools.product(
+            d.PROJ_AXES, [0, 1], [None, 15.0], [None, 3.0], [None, "/x.csv"], [0, 1], [0, 1],
+            [0, 1], [0, 1], [(0, 0), (1.0, 0.3)]):
+        h = d.apply_selection(head, proj, al, fov, pm, 0.4, fld)
+        h = d.apply_extensions(h, dr, proj, wc)
+        h = d.apply_age_source(h, sv, ba)
+        h = d.apply_extinction(h, av[0], av[1], 3.1)
+        compile(h, "image", "exec")
+        n += 1
+    assert n == 3 * 2 ** 9
+
+
+def test_image_body_age_labels():
+    _, body = _src("image")
+    b = d.apply_ages_body(body)
+    compile(b, "image-body", "exec")
+    assert "_t{age:g}Myr" in b
+
+
+def test_fit_background_patch_recovers_profile():
+    from scipy.optimize import curve_fit
+    head, body = _src("fit")
+    h, b = d.apply_fit_background(head, body)
+    compile(b, "fit-body", "exec")
+    ns = {"__name__": "t"}
+    exec(compile(h.replace(d.DOGA_OUT, "/nonexistent/"), "fit", "exec"), ns)
+    r = np.logspace(-1.3, 1, 15)
+    true = (18.0, 0.4, 3.0, 24.0)
+    mu = ns["eff_profile_mag"](r, *true) + np.random.default_rng(1).normal(0, 0.02, r.size)
+    p0 = ns["FIT_P0"](mu.min(), np.median(r))
+    p0 = [min(max(v, lo + 1e-6), hi - 1e-6) for v, lo, hi in zip(p0, *ns["FIT_BOUNDS"])]
+    popt, _ = curve_fit(ns["eff_profile_mag"], r, mu, p0=p0, bounds=ns["FIT_BOUNDS"], maxfev=10000)
+    assert abs(ns["eff_r_eff_pc"](popt[1], popt[2]) / ns["eff_r_eff_pc"](0.4, 3.0) - 1) < 0.03
+
+
+def test_other_steps_compile():
+    for step in ("center", "fit", "avg", "plot"):
+        head, body = _src(step)
+        compile(head, step, "exec")
+        compile(body, step + "-body", "exec")
+
+
+def test_parse_ages():
+    assert d.parse_ages("0.5:2:0.5") == [0.5, 1, 1.5, 2]
+    assert d.parse_ages("0.5:5:0.5,6:8:1")[-3:] == [6, 7, 8]
+    for bad in ("0:5:1", "5:1:1", ""):
+        try:
+            d.parse_ages(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+
+
+def test_ccm89_matches_published_hst_ratios():
+    got = {c: d.ccm89(l) for c, l in d.PIVOT_UM.items()}
+    for c, ref in {"m_hst_f814w": 0.59, "m_hst_f435w": 1.34, "m_hst_f275w": 2.0}.items():
+        assert abs(got[c] - ref) < 0.05, (c, got[c])
+
+
+def test_noise_matches_analytic_sigma():
+    import add_noise as an
+    from astropy.io import fits
+    h = fits.Header()
+    h["PIXSCALE"], h["DISTANCE"] = 0.003, 400.0
+    img, hh = an.noisy_band(np.zeros((256, 256)), h, "R", 1000.0, 2, None, "keep",
+                            np.random.default_rng(0))
+    p = an.DET["R"]
+    sig = np.sqrt((p["sky"] + p["dark"]) * hh["NATPIX"] * 1000 + 2 * hh["NATPIX"] * p["rn"] ** 2)
+    assert abs(img.std() / (sig / hh["E_PER_F"]) - 1) < 0.02
+    assert abs(img.mean()) < 0.01 * img.std()
+
+
+def test_bootstrap_band_brackets_median():
+    import pandas as pd
+    from boot import boot_stat
+    rng = np.random.default_rng(3)
+    m = pd.DataFrame(dict(g=np.repeat(["a", "b"], 20), run=np.tile(np.arange(20), 2),
+                          r_eff_pc=rng.lognormal(0, 0.3, 40), reliable=True))
+    b = boot_stat(m, "r_eff_pc_median", ["g"]).set_index("g")
+    med = m.groupby("g").r_eff_pc.median()
+    assert ((b.lo <= med) & (med <= b.hi)).all() and (b.n == 20).all()
+
+
+def test_half_mass_radius_of_uniform_disc():
+    from half_mass import half_radius
+    rng = np.random.default_rng(4)
+    r = np.sqrt(rng.uniform(0, 1, 200000))          # uniform disc of radius 1
+    assert abs(half_radius(r, np.ones_like(r)) - 1 / np.sqrt(2)) < 0.005
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, f in sorted(globals().items()):
+        if name.startswith("test_") and callable(f):
+            try:
+                f()
+                print("ok  ", name)
+            except Exception as e:      # noqa: BLE001
+                fails += 1
+                print("FAIL", name, "--", type(e).__name__, e)
+    print(f"{fails} failed" if fails else "all passed")
+    sys.exit(1 if fails else 0)

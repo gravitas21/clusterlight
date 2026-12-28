@@ -187,3 +187,26 @@ the EFF-fit R_eff is biased low by the noisy outskirts (0.33 -> 0.21 pc at 1000 
 (brighter than ~18 mag in F814W at 1000 s). At M83's 4.5 Mpc the cluster spans ~16
 ACS pixels and Doga's fit has too few radial bins: that comparison needs a
 PSF-convolved forward-model fit instead.
+
+## Half-mass radius, extinction, error bands, tests
+**R_eff vs R_hm.** `half_mass.py table` reads the snapshots (Doga's stars: bound, mass > 0,
+nbody6tools centre) and writes projected half-mass radii (xy/yz/zx) and the 3D one;
+`half_mass.py plot` joins them with Doga's per-run table and plots R_eff/R_hm vs age.
+No images needed, so it runs on the reproduction: `ONLY_HALFMASS=1 bash ~/clusterlight/submit_all.sh`.
+
+**Extinction** (image step, own WORK): `--av 1.0` uniform A_V; `--av-sigma 0.5` per-star
+log-normal scatter around it; `--rv 3.1`. CCM89 at the pivot wavelengths
+(A/A_V = 0.59 F814W, 1.35 F435W, 2.03 F275W). Doga's isochrones have A_Ks = 0, so this is the only dust.
+Headers AV, AVSIG, RV. Field stars from `--field` are not reddened again.
+```bash
+WORK=/scratch/nyd2jp/clusterlight/av1   EXT="--av 1"                 SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=/scratch/nyd2jp/clusterlight/av1d  EXT="--av 1 --av-sigma 0.5"  SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+```
+**Error bands.** `plot_eff_sweep.py` and `plot_color_gradients.py ratio` shade the 16-84 per cent
+bootstrap range of the median over runs (`boot.py`; `--boot 0` turns it off). On the M3000
+reproduction the band is typically +-13 per cent of R_eff(EFF).
+
+**Tests.** `python -m pytest -q tests/` (or `python tests/test_clusterlight.py`): every patch
+against Doga's current scripts (1536 image-option combinations), the fit-background recovery,
+age parsing, CCM89, the noise sigma, the bootstrap and the half-mass radius. Run after
+Doga changes her code: a failure names the patch whose anchor moved.

@@ -6,7 +6,8 @@ AAS slide 11 (Tamel+ in prep.), which is not made by any script in Doga's repo.
         [--avg /scratch/nyd2jp/clusterlight/repro/master_params_spisea_cassum26_avg.csv]
         [--out DIR]
 Reads the averaged table from Doga's dt_average step (median over runs,
-reliable fits only for the EFF columns).
+reliable fits only for the EFF columns). Shaded: 16-84 per cent bootstrap range of
+that median over runs, from the per-run table next to it (--master; --boot 0 = off).
 """
 import argparse
 import os
@@ -15,6 +16,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from boot import boot_stat  # noqa: E402
 
 W = "/scratch/nyd2jp/clusterlight/repro/"
 ap = argparse.ArgumentParser()
@@ -23,11 +28,21 @@ ap.add_argument("--band", default="R")
 ap.add_argument("--col", default="r_eff_efffit_pc_median")
 ap.add_argument("--avg", default=W + "master_params_spisea_cassum26_avg.csv")
 ap.add_argument("--out", default=W + "plots_sweep/")
+ap.add_argument("--master", default=None, help="per-run table (default: next to --avg)")
+ap.add_argument("--boot", type=int, default=1000, help="bootstrap resamples; 0 = no bands")
 a = ap.parse_args()
 d = pd.read_csv(a.avg)
 d = d[(d.mcl == a.mcl) & (d.band == a.band)]
 if d.empty:
     raise SystemExit(f"no rows for M{a.mcl} band {a.band}")
+KEYS = ["sigma", "eps_ff", "age_myr"]
+band = None
+mpath = a.master or a.avg.replace("_avg.csv", ".csv")
+if a.boot and os.path.exists(mpath):
+    m = pd.read_csv(mpath, dtype={"run": str})
+    m = m[(m.mcl == a.mcl) & (m.band == a.band)]
+    band = boot_stat(m, a.col, KEYS, nboot=a.boot).set_index(KEYS)
+    print(f"bootstrap bands from {mpath}")
 COL = ["#08306b", "#2b7bba", "#3aa04a", "#f28e2b", "#d62728", "#7f3fbf"]
 sig = [s for s in ["sigma0p1", "sigma1p0"] if s in set(d.sigma)]
 fig, axes = plt.subplots(1, len(sig), figsize=(6.2 * len(sig), 5), squeeze=False,
@@ -37,6 +52,10 @@ for ax, s in zip(axes[0], sig):
     for i, e in enumerate(sorted(ds.eps_ff.unique())):
         q = ds[ds.eps_ff == e].sort_values("age_myr")
         nrel = q["n_reliable"].min() if "n_reliable" in q else ""
+        if band is not None:
+            bb = band.reindex(pd.MultiIndex.from_arrays([[s] * len(q), [e] * len(q), q.age_myr]))
+            ax.fill_between(q.age_myr, bb.lo.to_numpy(), bb.hi.to_numpy(), color=COL[i % len(COL)],
+                            alpha=0.15, lw=0)
         ax.plot(q.age_myr, q[a.col], "-o", ms=4, color=COL[i % len(COL)],
                 label=r"$\varepsilon_{ff}$ = %.2f" % (int(e.split("ff")[1]) / 100)
                 + (f"  (n$\\geq${nrel})" if "efffit" in a.col else ""))

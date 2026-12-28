@@ -14,7 +14,7 @@ STEP: iso | image | center | fit | avg | plot | diag
   diag   dt_eff_fit_diagnostic_spisea.py
 Options that change the method (own --work; see --help): --dark-remnants, --proj,
 --wcs-cat, --all-stars, --fov, --pm-cut/--pm-err, --field, --fit-bg, --ages,
---sev-name-fix, --birth-ages.
+--sev-name-fix, --birth-ages, --av/--av-sigma/--rv.
 
 Doga's repository is only read, never written: the script's source is read
 as text, its hard-coded paths are swapped for ours, and it is exec'd here
@@ -312,6 +312,68 @@ def apply_age_source(head, sev_name_fix=False, birth_ages=False):
                   "age-source header")
 
 
+PIVOT_UM = {"m_hst_f814w": 0.8045, "m_hst_f435w": 0.4330, "m_hst_f275w": 0.2710,
+            "m_hst_f555w": 0.5308}
+
+
+def ccm89(lam_um, rv=3.1):
+    """A_lambda / A_V, Cardelli, Clayton & Mathis (1989), 0.125-3.3 micron."""
+    x = 1.0 / lam_um
+    if 0.3 <= x < 1.1:
+        a, b = 0.574 * x ** 1.61, -0.527 * x ** 1.61
+    elif 1.1 <= x < 3.3:
+        y = x - 1.82
+        a = (1 + 0.17699 * y - 0.50447 * y ** 2 - 0.02427 * y ** 3 + 0.72085 * y ** 4
+             + 0.01979 * y ** 5 - 0.77530 * y ** 6 + 0.32999 * y ** 7)
+        b = (1.41338 * y + 2.28305 * y ** 2 + 1.07233 * y ** 3 - 5.38434 * y ** 4
+             - 0.62251 * y ** 5 + 5.30260 * y ** 6 - 2.09002 * y ** 7)
+    elif 3.3 <= x <= 8.0:
+        fa = fb = 0.0
+        if x >= 5.9:
+            fa = -0.04473 * (x - 5.9) ** 2 - 0.009779 * (x - 5.9) ** 3
+            fb = 0.2130 * (x - 5.9) ** 2 + 0.1207 * (x - 5.9) ** 3
+        a = 1.752 - 0.316 * x - 0.104 / ((x - 4.67) ** 2 + 0.341) + fa
+        b = -3.090 + 1.825 * x + 1.206 / ((x - 4.62) ** 2 + 0.263) + fb
+    else:
+        raise ValueError(f"CCM89 undefined at {lam_um} micron")
+    return a + b / rv
+
+
+def apply_extinction(head, av=0.0, av_sigma=0.0, rv=3.1):
+    """Dust on the cluster stars (Doga's isochrones are built with A_Ks = 0).
+
+    av        mean A_V [mag];
+    av_sigma  differential extinction: per-star A_V log-normal with mean AV and
+              log-scatter AV_SIGMA (dex-like, natural log), seeded per image;
+    rv        R_V for CCM89, evaluated at each filter's pivot wavelength (a few
+              per cent off for very blue or red spectra in the wide filters).
+    Field stars from --field are not reddened again (TRILEGAL includes foreground dust)."""
+    if not av:
+        return head
+    ratios = {c: round(ccm89(l, rv), 4) for c, l in PIVOT_UM.items()}
+    head = "import zlib\n" + head
+    head = _patch(head, "    photo = iso_grid.query(age_myr, mass)\n",
+                  "    photo = iso_grid.query(age_myr, mass)\n"
+                  f"    _av = np.full(len(mass), {float(av)})   # [doga_run --av]\n"
+                  f"    if {float(av_sigma)} > 0:\n"
+                  "        _rg = np.random.default_rng(zlib.crc32(label.encode()) + 2)\n"
+                  f"        _av = {float(av)} * np.exp({float(av_sigma)} * _rg.standard_normal(len(mass))"
+                  f" - 0.5 * {float(av_sigma)} ** 2)\n"
+                  f"    for _c, _r in {ratios!r}.items():\n"
+                  "        if _c in photo:\n"
+                  "            photo[_c] = photo[_c] + _r * _av\n"
+                  "    print(f\"    [doga_run] extinction: A_V mean {_av.mean():.2f}, \"\n"
+                  f"          f\"16-84% {{np.percentile(_av, 16):.2f}}-{{np.percentile(_av, 84):.2f}} (R_V {float(rv)})\")\n",
+                  "extinction")
+    return _patch(head,
+                  "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  f"        hdr['AV'] = ({float(av)}, 'mean A_V of cluster stars [mag]')\n"
+                  f"        hdr['AVSIG'] = ({float(av_sigma)}, 'log-normal scatter of per-star A_V')\n"
+                  f"        hdr['RV'] = ({float(rv)}, 'R_V (CCM89 at pivot wavelengths)')\n"
+                  "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  "extinction header")
+
+
 def apply_extensions(head, dark_remnants=False, proj="xy", wcs_cat=False):
     if dark_remnants:   # her own TODO (comment above the line): kstar>=10 emit no light
         head = _patch(head, "is_remnant = np.zeros_like(mass, dtype=bool)",
@@ -425,6 +487,11 @@ def main():
                         "(0.2 mas/yr at 400 pc = 0.38 km/s)")
     s.add_argument("--field", default=None,
                    help="Galactic field-star CSV (field_from_trilegal.py) drawn over the frame")
+    x = ap.add_argument_group("extinction (image step)")
+    x.add_argument("--av", type=float, default=0.0, help="mean A_V of the cluster stars [mag]")
+    x.add_argument("--av-sigma", type=float, default=0.0,
+                   help="differential extinction: log-normal scatter of per-star A_V")
+    x.add_argument("--rv", type=float, default=3.1, help="R_V for CCM89")
     t = ap.add_argument_group("ages (image step)")
     t.add_argument("--ages", default=None,
                    help="ages to render in Myr, e.g. 0.5:20:0.5 or 0.5:5:0.5,6:20:1 "
@@ -451,7 +518,8 @@ def main():
     os.makedirs(work, exist_ok=True)
     sel = a.all_stars or a.fov or a.pm_cut or a.field
     ages = parse_ages(a.ages) if a.ages else None
-    method = a.dark_remnants or a.proj != "xy" or a.wcs_cat or sel or a.sev_name_fix or a.birth_ages
+    method = (a.dark_remnants or a.proj != "xy" or a.wcs_cat or sel or a.sev_name_fix
+              or a.birth_ages or a.av)
     ext = method or a.fit_bg or bool(ages)
     repro = os.path.join(os.path.abspath("/scratch/nyd2jp/clusterlight/repro/"), "")
     if ext and work == repro:
@@ -471,6 +539,7 @@ def main():
         head = apply_selection(head, a.proj, a.all_stars, a.fov, a.pm_cut, a.pm_err, a.field)
         head = apply_extensions(head, a.dark_remnants, a.proj, a.wcs_cat)
         head = apply_age_source(head, a.sev_name_fix, a.birth_ages)
+        head = apply_extinction(head, a.av, a.av_sigma, a.rv)
         if ages:
             body = apply_ages_body(body)
         if ext:
@@ -478,6 +547,7 @@ def main():
                   f"wcs_cat={a.wcs_cat} all_stars={a.all_stars} fov={a.fov} "
                   f"pm_cut={a.pm_cut} pm_err={a.pm_err} field={a.field} "
                   f"sev_name_fix={a.sev_name_fix} birth_ages={a.birth_ages} "
+                  f"av={a.av} av_sigma={a.av_sigma} rv={a.rv} "
                   f"ages={ages if ages else 'Doga 1-20'}", flush=True)
     elif a.step in ("fit", "diag") and a.fit_bg:
         if a.step == "diag":

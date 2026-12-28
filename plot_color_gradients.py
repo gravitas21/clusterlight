@@ -8,7 +8,8 @@ Doga Tamel's pipeline: mass segregation as it shows up in light.
 
 ratio   R_eff(UV)/R_eff(R) and R_eff(B)/R_eff(R) vs age by eps_ff, one column per
         Sigma_cloud, from Doga's averaged table (median over runs). Below 1 means the
-        bluer light is more concentrated than the red light.
+        bluer light is more concentrated than the red light. Shaded: 16-84 per cent
+        bootstrap range over runs (runs paired across bands; --boot 0 = off).
 profile Radial colour Delta(UV - R) and Delta(B - R) in log-spaced annuli around
         Doga's luminosity-clipped centre, relative to the innermost annulus
         (zero points cancel), median over runs, one panel per age.
@@ -24,6 +25,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from boot import boot_ratio  # noqa: E402
 
 COL = ["#08306b", "#2878b5", "#2ca02c", "#f28e2b", "#d62728"]
 LBL = re.compile(r"M(\d+)_(sigma\dp\d)_(sfe_ff\d+)_run(\w+)_t(\d+(?:\.\d+)?)Myr")
@@ -43,6 +48,14 @@ def ratio(a):
     if d.empty:
         raise SystemExit(f"no rows for M{a.mcl}")
     sigmas = sorted(d.sigma.unique())
+    bands = {}
+    mpath = os.path.join(a.work, "master_params_spisea_cassum26.csv")
+    if a.boot and os.path.exists(mpath):
+        m = pd.read_csv(mpath, dtype={"run": str})
+        m = m[m.mcl == a.mcl]
+        for b in ("UV", "B"):
+            bands[b] = boot_ratio(m, a.col, ["sigma", "eps_ff", "age_myr"], b, nboot=a.boot) \
+                .set_index(["sigma", "eps_ff", "age_myr"])
     fig, ax = plt.subplots(2, len(sigmas), figsize=(6.2 * len(sigmas), 7.5),
                            sharex=True, sharey="row", squeeze=False)
     for j, s in enumerate(sigmas):
@@ -51,6 +64,11 @@ def ratio(a):
             de = ds[ds.eps_ff == e].pivot_table(index="age_myr", columns="band", values=a.col)
             for k, b in enumerate(("UV", "B")):
                 if b in de and "R" in de:
+                    if b in bands:
+                        bb = bands[b].reindex(pd.MultiIndex.from_arrays(
+                            [[s] * len(de), [e] * len(de), de.index]))
+                        ax[k][j].fill_between(de.index, bb.lo.to_numpy(), bb.hi.to_numpy(),
+                                              color=COL[i % len(COL)], alpha=0.15, lw=0)
                     ax[k][j].plot(de.index, de[b] / de["R"], "-o", ms=3.5,
                                   color=COL[i % len(COL)], label=eps_label(e))
         ax[0][j].set_title(r"$M_{\rm cl}$=%d, $\Sigma_{\rm cloud}$=%s g cm$^{-2}$"
@@ -153,6 +171,7 @@ if __name__ == "__main__":
     ap.add_argument("--rmin", type=float, default=0.03)
     ap.add_argument("--rmax", type=float, default=5.0)
     ap.add_argument("--nbins", type=int, default=14)
+    ap.add_argument("--boot", type=int, default=1000, help="ratio: bootstrap resamples, 0 = no bands")
     a = ap.parse_args()
     if os.path.realpath(a.work).startswith("/standard"):
         raise SystemExit("refusing /standard (Rivanna rule); use the /scratch copy")
