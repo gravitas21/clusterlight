@@ -12,6 +12,9 @@ STEP: iso | image | center | fit | avg | plot | diag
   avg    dt_average_spisea_cassum26.py
   plot   dt_plot_spisea_cassum26.py
   diag   dt_eff_fit_diagnostic_spisea.py
+Options that change the method (own --work; see --help): --dark-remnants, --proj,
+--wcs-cat, --all-stars, --fov, --pm-cut/--pm-err, --field, --fit-bg, --ages,
+--sev-name-fix, --birth-ages.
 
 Doga's repository is only read, never written: the script's source is read
 as text, its hard-coded paths are swapped for ours, and it is exec'd here
@@ -148,6 +151,10 @@ def apply_selection(head, proj="xy", all_stars=False, fov=None, pm_cut=None,
         head = _patch(head, "    boxsize = adaptive_boxsize(x, y, mass)\n",
                       f"    boxsize = {float(fov)}   # [doga_run --fov] fixed field of view, pc\n",
                       "fov")
+        head = _patch(head, 'print(f"    Adaptive box: {boxsize:.2f} pc,',
+                      'print(f"    Fixed box ([doga_run --fov]): {boxsize:.2f} pc,', "fov log")
+        head = _patch(head, "'Physical box size [pc] (adaptive, per-snapshot)'",
+                      "'Physical box size [pc] (fixed, doga_run --fov)'", "fov header")
     if field:
         head += (
             "\n\n_FIELD_CACHE = {}\n\n\n"
@@ -220,6 +227,91 @@ def apply_fit_background(head, body):
     return head, body
 
 
+def parse_ages(spec):
+    """'0.5:20:0.5', '0.5:5:0.5,6:20:1' or '1,2,3.5' -> sorted ages in Myr
+    (start:stop:step includes stop). Whole numbers stay ints, so their labels
+    (t1Myr ... t20Myr) are the same as Doga's."""
+    out = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if ":" in part:
+            lo, hi, st = (float(x) for x in part.split(":"))
+            if st <= 0 or hi < lo:
+                raise SystemExit(f"--ages: bad range {part}")
+            n = int(round((hi - lo) / st))
+            out |= {round(lo + i * st, 3) for i in range(n + 1)}
+        else:
+            out.add(round(float(part), 3))
+    if not out or min(out) <= 0:
+        raise SystemExit(f"--ages: need ages > 0 Myr, got {spec}")
+    return [int(x) if x == int(x) else x for x in sorted(out)]
+
+
+def apply_ages_body(body):
+    """Labels t{age:g}Myr: identical to Doga's t{age:.0f}Myr for whole Myr, and
+    t0.5Myr, t1.5Myr ... for half Myr (her centre/fit regexes accept decimals)."""
+    return _patch(body, '_t{age:.0f}Myr"', '_t{age:g}Myr"', "age labels")
+
+
+def apply_age_source(head, sev_name_fix=False, birth_ages=False):
+    """Per-star ages (see check_ages.py).
+
+    sev_name_fix  match sev.83 rows on column 2 (NAME) instead of column 1 (the
+                  row index), which mismatches most stars in Doga's version;
+                  binary components still fall back to the snapshot age;
+    birth_ages    every star's age from its gradual.97 birth line (SINGLE, or
+                  both BINARY members); stars with no line were present at t=0.
+                  Ignores BSE rejuvenation of merger products (Doga's reason for
+                  the sev.83 epoch); that is the trade-off to test."""
+    if not (sev_name_fix or birth_ages):
+        return head
+    if sev_name_fix:
+        head = _patch(head,
+                      "extract_star_data(sevfiles[ind[0]], snap.stars.name, names_column=1, extract_columns=[9])",
+                      "extract_star_data(sevfiles[ind[0]], snap.stars.name, names_column=2, extract_columns=[9])"
+                      "  # [doga_run --sev-name-fix] col 2 = NAME",
+                      "sev-name-fix")
+    if birth_ages:
+        head = _patch(head,
+                      "    stars.epoch = data[:, 0]\n"
+                      '    print(f"    Real per-star age (single stars): {n_single}/{len(stars.x)}; "\n'
+                      '          f"rest fall back to snapshot age (binary components)")\n',
+                      "    _tb = _birth_times(folder)   # [doga_run --birth-ages]\n"
+                      "    _nm = np.asarray(stars.name).astype(int)\n"
+                      "    stars.epoch = np.array([_tb.get(n, 0.0) for n in _nm])\n"
+                      '    print(f"    [doga_run --birth-ages] gradual.97 birth time for "\n'
+                      '          f"{sum(n in _tb for n in _nm)}/{len(_nm)} stars; rest present at t=0")\n',
+                      "birth-ages")
+        # the nearest snapshot can be up to half a snapshot step past `time`: a star
+        # born in between is newborn (age 0), not Doga's snapshot-age fallback
+        head = _patch(head, "    age_myr = time - np.asarray(stars.epoch, dtype=float)\n",
+                      "    age_myr = np.maximum(time - np.asarray(stars.epoch, dtype=float), 0.0)"
+                      "   # [doga_run --birth-ages]\n", "birth-ages clamp")
+        head += (
+            "\n\n_BIRTH_CACHE = {}\n\n\n"
+            "def _birth_times(folder):   # [doga_run --birth-ages]\n"
+            "    if folder not in _BIRTH_CACHE:\n"
+            "        tb = {}\n"
+            "        for line in open(os.path.join(folder, 'gradual.97')):\n"
+            "            w = line.split()\n"
+            "            if len(w) < 5 or w[1] == 'TIME':\n"
+            "                continue\n"
+            "            if w[0] == 'SINGLE':\n"
+            "                tb[int(w[3])] = float(w[2])\n"
+            "            elif w[0] == 'BINARY':\n"
+            "                tb[int(w[3])] = tb[int(w[4])] = float(w[2])\n"
+            "        _BIRTH_CACHE[folder] = tb\n"
+            "    return _BIRTH_CACHE[folder]\n")
+    src = "birth" if birth_ages else "sevname"
+    return _patch(head,
+                  "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  f"        hdr['AGESRC'] = ('{src}', 'per-star ages: birth=gradual.97, sevname=sev.83 col 2')\n"
+                  "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  "age-source header")
+
+
 def apply_extensions(head, dark_remnants=False, proj="xy", wcs_cat=False):
     if dark_remnants:   # her own TODO (comment above the line): kstar>=10 emit no light
         head = _patch(head, "is_remnant = np.zeros_like(mass, dtype=bool)",
@@ -274,6 +366,25 @@ def apply_extensions(head, dark_remnants=False, proj="xy", wcs_cat=False):
     return head
 
 
+def link_whole_myr(src_work, fits_dir, ages):
+    """Only the age grid changed: whole-Myr images are identical to the reproduction's,
+    so link them (Doga's loop skips a FITS that exists)."""
+    src_dir = os.path.join(os.path.abspath(no_standard(src_work)), "fits_images_spisea")
+    if not os.path.isdir(src_dir) or os.path.abspath(src_dir) == os.path.abspath(fits_dir):
+        return
+    os.makedirs(fits_dir, exist_ok=True)
+    whole = {f"_t{x}Myr_SPISEA.fits" for x in ages if isinstance(x, int)}
+    n = 0
+    for f in os.listdir(src_dir):
+        if any(f.endswith(w) for w in whole) and not os.path.exists(os.path.join(fits_dir, f)):
+            try:
+                os.symlink(os.path.join(src_dir, f), os.path.join(fits_dir, f))
+                n += 1
+            except FileExistsError:   # another array task got there first
+                pass
+    print(f"[doga_run] linked {n} whole-Myr images from {src_dir}", flush=True)
+
+
 def split_main(src):
     m = re.search(r"^if __name__ == ['\"]__main__['\"]:\s*\n", src, re.M)
     if not m:
@@ -314,6 +425,17 @@ def main():
                         "(0.2 mas/yr at 400 pc = 0.38 km/s)")
     s.add_argument("--field", default=None,
                    help="Galactic field-star CSV (field_from_trilegal.py) drawn over the frame")
+    t = ap.add_argument_group("ages (image step)")
+    t.add_argument("--ages", default=None,
+                   help="ages to render in Myr, e.g. 0.5:20:0.5 or 0.5:5:0.5,6:20:1 "
+                        "(default Doga's 1-20 Myr in 1 Myr steps)")
+    t.add_argument("--sev-name-fix", action="store_true",
+                   help="per-star ages: match sev.83 on NAME (col 2), not the row index")
+    t.add_argument("--birth-ages", action="store_true",
+                   help="per-star ages from gradual.97 birth times (binaries included)")
+    t.add_argument("--reuse-from", default="/scratch/nyd2jp/clusterlight/repro/",
+                   help="with --ages and no other change: link this folder's whole-Myr "
+                        "FITS instead of re-rendering them")
     ap.add_argument("--fit-bg", action="store_true",
                     help="fit step: EFF + constant background (use with --all-stars/--field)")
     ap.add_argument("--iso-from", default="/scratch/nyd2jp/clusterlight/repro/",
@@ -328,7 +450,9 @@ def main():
     work = os.path.join(os.path.abspath(a.work), "")
     os.makedirs(work, exist_ok=True)
     sel = a.all_stars or a.fov or a.pm_cut or a.field
-    ext = a.dark_remnants or a.proj != "xy" or a.wcs_cat or sel or a.fit_bg
+    ages = parse_ages(a.ages) if a.ages else None
+    method = a.dark_remnants or a.proj != "xy" or a.wcs_cat or sel or a.sev_name_fix or a.birth_ages
+    ext = method or a.fit_bg or bool(ages)
     repro = os.path.join(os.path.abspath("/scratch/nyd2jp/clusterlight/repro/"), "")
     if ext and work == repro:
         raise SystemExit("[doga_run] extensions write to their own --work, e.g. "
@@ -346,10 +470,15 @@ def main():
     if a.step == "image":
         head = apply_selection(head, a.proj, a.all_stars, a.fov, a.pm_cut, a.pm_err, a.field)
         head = apply_extensions(head, a.dark_remnants, a.proj, a.wcs_cat)
+        head = apply_age_source(head, a.sev_name_fix, a.birth_ages)
+        if ages:
+            body = apply_ages_body(body)
         if ext:
             print(f"[doga_run] extensions: dark_remnants={a.dark_remnants} proj={a.proj} "
                   f"wcs_cat={a.wcs_cat} all_stars={a.all_stars} fov={a.fov} "
-                  f"pm_cut={a.pm_cut} pm_err={a.pm_err} field={a.field}", flush=True)
+                  f"pm_cut={a.pm_cut} pm_err={a.pm_err} field={a.field} "
+                  f"sev_name_fix={a.sev_name_fix} birth_ages={a.birth_ages} "
+                  f"ages={ages if ages else 'Doga 1-20'}", flush=True)
     elif a.step in ("fit", "diag") and a.fit_bg:
         if a.step == "diag":
             raise SystemExit("--fit-bg is for the fit step only")
@@ -370,6 +499,11 @@ def main():
         for mcl, c in ns["MASS_CONFIGS"].items():
             n = {s: len(find_runs(a.data, mcl, eps)[s]) for s in c["sigmas"]}
             print(f"[doga_run] M{mcl} {eps}: runs per sigma {n}", flush=True)
+        if ages:
+            ns["AGES_TO_RENDER"] = ages
+            print(f"[doga_run] ages: {len(ages)} from {ages[0]} to {ages[-1]} Myr", flush=True)
+            if not method and "--overwrite" not in rest:   # never write through a link
+                link_whole_myr(a.reuse_from, ns["FITS_DIR"], ages)
         if a.dry_run:
             return
         orig = ns["discover_available_ages"]

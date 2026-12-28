@@ -140,3 +140,28 @@ line of sight over >= the frame area (20 pc at 400 pc = 8.2 deg^2), then
 `python field_from_trilegal.py out.dat --area 8.2 -o field_l209_b-19.csv`.
 Tested locally on a mock cluster (70% bound, fast escapers): all 128 option
 combinations patch and compile; EFF+background recovers R_eff to 1% on a synthetic profile.
+
+## Ages: finer grid and per-star age source (opt-in)
+| option | what it does |
+|---|---|
+| `--ages SPEC` | ages to render in Myr: `0.5:20:0.5`, `0.5:5:0.5,6:20:1` or `1,2,3.5` (default Doga's 1-20). Labels become `t0.5Myr`; whole Myr keep Doga's `t1Myr`. The nearest snapshot is used (every 0.054 Myr in the local run). With no other method change, whole-Myr images are linked from `--reuse-from` (default the reproduction), so only the new ages are rendered |
+| `--sev-name-fix` | per-star ages: match sev.83 rows on NAME (column 2) instead of the row index (column 1) |
+| `--birth-ages` | per-star ages from the gradual.97 birth line, binary members included; stars with no line were present at t=0. Ignores BSE rejuvenation of merger products |
+
+Header tag `AGESRC` = `sevname` or `birth`. With `--fov` the log reads "Fixed box" and the BOXSIZE comment says fixed.
+
+Local check (M3000 Sigma0.1 eps0.03, real Reader; true age = t - gradual.97 birth):
+
+| t (Myr) | Doga: median error, within 0.1 Myr | --sev-name-fix | --birth-ages |
+|---|---|---|---|
+| 0.5 | 0.00, 82% | 0.00, 82% | 0.00, 100% |
+| 1.5 | 0.37, 39% | 0.00, 56% | 0.00, 100% |
+| 3 | 0.88, 29% | 0.03, 52% | 0.00, 100% |
+| 10 | 1.65, 24% | 0.52, 48% | 0.00, 100% |
+
+```bash
+C=/scratch/nyd2jp/clusterlight
+WORK=$C/ages_half EXT="--ages 0.5:20:0.5"                        SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=$C/sevname   EXT="--sev-name-fix"                           SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=$C/birth     EXT="--birth-ages --ages 0.5:20:0.5"           SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+```

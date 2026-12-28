@@ -26,7 +26,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 COL = ["#08306b", "#2878b5", "#2ca02c", "#f28e2b", "#d62728"]
-LBL = re.compile(r"M(\d+)_(sigma\dp\d)_(sfe_ff\d+)_run(\w+)_t(\d+)Myr")
+LBL = re.compile(r"M(\d+)_(sigma\dp\d)_(sfe_ff\d+)_run(\w+)_t(\d+(?:\.\d+)?)Myr")
 
 
 def sig_label(s):
@@ -95,7 +95,7 @@ def profile(a):
     for i, e in enumerate(eps_list):
         for j, age in enumerate(a.ages):
             pat = os.path.join(a.work, "fits_images_spisea",
-                               f"M{a.mcl}_{a.sigma}_{e}_run*_t{age}Myr_SPISEA.fits")
+                               f"M{a.mcl}_{a.sigma}_{e}_run*_t{age:g}Myr_SPISEA.fits")
             cols = {"UV": [], "B": []}
             for p in sorted(glob.glob(pat)):
                 lab = os.path.basename(p).replace("_SPISEA.fits", "")
@@ -149,7 +149,7 @@ if __name__ == "__main__":
                     help="ratio: r_eff_pc_median (half-light) or r_eff_efffit_pc_median")
     ap.add_argument("--sigma", default="sigma0p1")
     ap.add_argument("--eps", nargs="*")
-    ap.add_argument("--ages", nargs="*", type=int, default=[2, 5, 10, 20])
+    ap.add_argument("--ages", nargs="*", type=lambda x: int(float(x)) if float(x) == int(float(x)) else float(x), default=[2, 5, 10, 20])
     ap.add_argument("--rmin", type=float, default=0.03)
     ap.add_argument("--rmax", type=float, default=5.0)
     ap.add_argument("--nbins", type=int, default=14)
