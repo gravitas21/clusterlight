@@ -2,11 +2,13 @@
 #SBATCH -A tan_jc -p standard -c 1 --mem=8G
 #SBATCH -o /scratch/nyd2jp/clusterlight/logs/%x.%A_%a.log
 # Usage (submit_all.sh does this):  sbatch -J <step> --export=ALL,STEP=<step> [--array=...] clusterlight.slurm
-#   STEP = iso | image | center | fit | merge | avg | plot | sweep | color | bound
+#   STEP = iso | image | noise | center | fit | merge | avg | plot | sweep | color | bound
 #   WORK = output folder (default: the reproduction, /scratch/nyd2jp/clusterlight/repro)
 #   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" or
 #          "--all-stars --fov 20 --pm-cut 3 --pm-err 0.4 --field $HOME/clusterlight/field.csv" (needs its own WORK)
 #   FIT_EXT = fit-step options, e.g. "--fit-bg" (EFF + constant background)
+#   NOISE_SRC = noise step: noiseless images to read (WORK gets the noisy copies);
+#   NOISE_EXT = add_noise.py options, e.g. "--exptime 1000 --nexp 2 --distance 2000"
 set -eo pipefail
 source ~/clusterlight/env.sh            # conda env + PYSYN_CDBS, SPISEA_MODELS
 R=~/clusterlight
@@ -17,6 +19,7 @@ case $STEP in
   iso)    $DR iso --work $W ;;
   image)  read MCL EPS SH NSH < <(sed -n "$((I+1))p" $R/tasks_image.txt)
           $DR image --work $W $EXT -- --mcl $MCL --eps-ff $EPS --shard-index $SH --n-shards $NSH ;;
+  noise)  python $R/add_noise.py --src $NOISE_SRC --work $W $NOISE_EXT --shard-index $I --n-shards ${NNOISE:-8} ;;
   center) $DR center --work $W ;;
   fit)    $DR fit --work $W $FIT_EXT -- --shard-index $I --n-shards ${NFIT:-8} ;;
   merge)  W=$W python - <<'P'

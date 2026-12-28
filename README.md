@@ -165,3 +165,25 @@ WORK=$C/ages_half EXT="--ages 0.5:20:0.5"                        SKIP_ISO=1 bash
 WORK=$C/sevname   EXT="--sev-name-fix"                           SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
 WORK=$C/birth     EXT="--birth-ages --ages 0.5:20:0.5"           SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
 ```
+
+## Detector and noise (post-processing, opt-in)
+`add_noise.py` turns noiseless images into HST-like ones in a new WORK: sky, dark,
+read noise per exposure and Poisson noise for an exposure time, per band
+(R = ACS/WFC F814W, B = ACS/WFC F435W, UV = WFC3/UVIS F275W; approximate handbook
+numbers, override with `--param UV.sky=0.001`). Flux to electrons from SPISEA's
+band-integrated `flux0` units: `e-/s = flux * A_HST * lambda_pivot / hc`.
+Saturation is flagged (`NSATPIX`), or capped with `--saturation cap`.
+`--distance` moves the cluster (block-sums the grid when an image pixel is smaller than a detector pixel).
+
+```bash
+C=/scratch/nyd2jp/clusterlight
+WORK=$C/noise_1000s NOISE_SRC=$C/repro NOISE_EXT="--exptime 1000 --nexp 2" bash ~/clusterlight/submit_all.sh
+WORK=$C/noise_30s   NOISE_SRC=$C/repro NOISE_EXT="--exptime 30"            bash ~/clusterlight/submit_all.sh
+```
+Local test (real snapshot positions, rough main-sequence magnitudes; test only):
+pure-noise pixels match the analytic sigma; empirical R_eff is unchanged (0.58 pc in R);
+the EFF-fit R_eff is biased low by the noisy outskirts (0.33 -> 0.21 pc at 1000 s,
+0.07 pc at 30 s; UV fits fail). At 400 pc nearly every star saturates a long exposure
+(brighter than ~18 mag in F814W at 1000 s). At M83's 4.5 Mpc the cluster spans ~16
+ACS pixels and Doga's fit has too few radial bins: that comparison needs a
+PSF-convolved forward-model fit instead.
