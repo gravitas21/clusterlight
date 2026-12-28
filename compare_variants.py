@@ -3,9 +3,9 @@
 per eps_ff: e.g. the reproduction vs dark remnants, or the xy/yz/zx projections.
 
     python compare_variants.py --mcl 3000 --sigma sigma0p1 \
-        --variants "Doga (xy)=/scratch/nyd2jp/doga_repro" \
-                   "dark remnants (xy)=/scratch/nyd2jp/doga_ext/xy" \
-                   "yz=/scratch/nyd2jp/doga_ext/proj_yz" "zx=/scratch/nyd2jp/doga_ext/proj_zx" \
+        --variants "Doga (xy)=/scratch/nyd2jp/clusterlight/repro" \
+                   "dark remnants (xy)=/scratch/nyd2jp/clusterlight/ext_xy" \
+                   "yz=/scratch/nyd2jp/clusterlight/proj_yz" "zx=/scratch/nyd2jp/clusterlight/proj_zx" \
         [--band R] [--col r_eff_efffit_pc_median] [--out FILE.png]
 Also prints, per eps_ff, the median over ages of the spread between variants,
 (max - min) / mean; for the three projections that is the orientation scatter.

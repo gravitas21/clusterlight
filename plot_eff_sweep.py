@@ -3,7 +3,7 @@
 AAS slide 11 (Tamel+ in prep.), which is not made by any script in Doga's repo.
 
     python plot_eff_sweep.py --mcl 3000 [--band R] [--col r_eff_efffit_pc_median]
-        [--avg /scratch/nyd2jp/doga_repro/master_params_spisea_cassum26_avg.csv]
+        [--avg /scratch/nyd2jp/clusterlight/repro/master_params_spisea_cassum26_avg.csv]
         [--out DIR]
 Reads the averaged table from Doga's dt_average step (median over runs,
 reliable fits only for the EFF columns).
@@ -16,7 +16,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 
-W = "/scratch/nyd2jp/doga_repro/"
+W = "/scratch/nyd2jp/clusterlight/repro/"
 ap = argparse.ArgumentParser()
 ap.add_argument("--mcl", type=int, default=3000)
 ap.add_argument("--band", default="R")

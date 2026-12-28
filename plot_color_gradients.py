@@ -142,7 +142,7 @@ def profile(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=("ratio", "profile"))
-    ap.add_argument("--work", default="/scratch/nyd2jp/doga_repro/")
+    ap.add_argument("--work", default="/scratch/nyd2jp/clusterlight/repro/")
     ap.add_argument("--out", default=None, help="default WORK/plots_color/")
     ap.add_argument("--mcl", type=int, default=3000)
     ap.add_argument("--col", default="r_eff_pc_median",

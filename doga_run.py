@@ -176,7 +176,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("step", choices=STEPS)
     ap.add_argument("--doga", default=os.path.expanduser("~/dogacassum/cassum26"))
-    ap.add_argument("--work", default="/scratch/nyd2jp/doga_repro/", type=no_standard)
+    ap.add_argument("--work", default="/scratch/nyd2jp/clusterlight/repro/", type=no_standard)
     ap.add_argument("--data", default="/scratch/nyd2jp/multiples/", type=no_standard)
     ap.add_argument("--dry-run", action="store_true",
                     help="image step: list the run folders found, render nothing")
@@ -187,16 +187,16 @@ def main():
                    help="projection plane: xy (Doga's), yz or zx")
     g.add_argument("--wcs-cat", action="store_true",
                    help="WCS headers (sky + pc) and a per-star catalogue <label>_stars.csv.gz")
-    ap.add_argument("--iso-from", default="/scratch/nyd2jp/doga_repro/",
+    ap.add_argument("--iso-from", default="/scratch/nyd2jp/clusterlight/repro/",
                     help="reuse this work folder's isochrone cache when --work has none")
     a = ap.parse_args(argv)
     work = os.path.join(os.path.abspath(a.work), "")
     os.makedirs(work, exist_ok=True)
     ext = a.dark_remnants or a.proj != "xy" or a.wcs_cat
-    repro = os.path.join(os.path.abspath("/scratch/nyd2jp/doga_repro/"), "")
+    repro = os.path.join(os.path.abspath("/scratch/nyd2jp/clusterlight/repro/"), "")
     if ext and work == repro:
         raise SystemExit("[doga_run] extensions write to their own --work, e.g. "
-                         "/scratch/nyd2jp/doga_ext/proj_yz/; the reproduction stays as Doga's method")
+                         "/scratch/nyd2jp/clusterlight/proj_yz/; the reproduction stays as Doga's method")
     iso_src = os.path.join(os.path.abspath(a.iso_from), "isochrones_rbuv")
     iso_dst = os.path.join(work, "isochrones_rbuv")
     if a.step != "iso" and not os.path.exists(iso_dst) and os.path.isdir(iso_src) \

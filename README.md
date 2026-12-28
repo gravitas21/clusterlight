@@ -1,8 +1,15 @@
-# Reproducing Doga Tamel's SPISEA R_eff figures on our runs
+# clusterlight
+
+Synthetic images and light profiles of nbody6SF clusters: runs Doga Tamel's
+cassum26 SPISEA pipeline unmodified on our runs, plus opt-in extensions.
+(Formerly `doga_repro`; outputs from before the rename live in /scratch/nyd2jp/doga_repro
+until moved with `mv /scratch/nyd2jp/doga_repro /scratch/nyd2jp/clusterlight/repro`.)
+
+## Reproducing Doga Tamel's SPISEA R_eff figures on our runs
 
 Doga's code (github.com/dogatamel/dogacassum, `cassum26/dt_*.py`) is run
 **unmodified**: `doga_run.py` reads each script as text, swaps
-`/storage1/users/dtamel/cassum26/` for `/scratch/nyd2jp/doga_repro/`, replaces
+`/storage1/users/dtamel/cassum26/` for `/scratch/nyd2jp/clusterlight/repro/`, replaces
 `MASS_CONFIGS` with the run folders found under `/scratch/nyd2jp/multiples/`
 and execs it. Nothing is ever written inside Doga's repository.
 
@@ -20,7 +27,7 @@ isochrones are solar metallicity (MIST v1.2 `z014`), so only that grid folder is
 ```bash
 # from astr-leo (about 2.6 GB in total)
 S=~/Documents/projects/synthetichr
-scp -r ~/Desktop/cac/scripts/doga_repro rivanna:~/doga_repro
+scp -r ~/Desktop/cac/scripts/clusterlight rivanna:~/clusterlight
 ssh rivanna 'mkdir -p ~/SPISEA_local ~/spisea_data/cdbs ~/spisea_data/models/evolution'
 rsync -a --exclude=__pycache__ $S/SPISEA/spisea/ rivanna:~/SPISEA_local/spisea/
 rsync -a --exclude=grid/phoenix/ $S/cdbs/ rivanna:~/spisea_data/cdbs/
@@ -29,20 +36,20 @@ rsync -aR $S/evolution/./grid_version.txt $S/evolution/./MISTv1/v1.2/iso/z014 ri
 git clone https://github.com/dogatamel/dogacassum ~/dogacassum   # read only, never edit
 module load miniforge gcc
 conda create -y -n doga python=3.10 "numpy<2" scipy "astropy=5.3" pandas matplotlib natsort   # astropy 6 breaks the 2023 SPISEA copy
-cp ~/doga_repro/env.sh.example ~/doga_repro/env.sh
-source ~/doga_repro/env.sh          # always this, never a bare `module load` inside (doga)
+cp ~/clusterlight/env.sh.example ~/clusterlight/env.sh
+source ~/clusterlight/env.sh          # always this, never a bare `module load` inside (doga)
 which python                        # must be ~/.conda/envs/doga/bin/python
 python -m pip install "setuptools<60" wheel setuptools_scm h5py tqdm
 python -m pip install --no-build-isolation "numpy<2" pysynphot git+https://github.com/juanfariaso/synthetic_cluster git+https://github.com/juanfariaso/nbody6tools
-source ~/doga_repro/env.sh && python ~/doga_repro/check_env.py
+source ~/clusterlight/env.sh && python ~/clusterlight/check_env.py
 ```
 
 ## Run (after the copy to /scratch/nyd2jp/multiples finishes)
 ```bash
-source ~/doga_repro/env.sh
-python ~/doga_repro/check_env.py                    # all ok + run counts per set/eps/sigma
-python ~/doga_repro/make_tasks.py > ~/doga_repro/tasks_image.txt
-bash ~/doga_repro/submit_all.sh                     # chain of jobs, logs in /scratch/nyd2jp/doga_repro/logs
+source ~/clusterlight/env.sh
+python ~/clusterlight/check_env.py                    # all ok + run counts per set/eps/sigma
+python ~/clusterlight/make_tasks.py > ~/clusterlight/tasks_image.txt
+bash ~/clusterlight/submit_all.sh                     # chain of jobs, logs in /scratch/nyd2jp/clusterlight/logs
 ```
 Restrict with e.g. `make_tasks.py --sets 3000 --eps sfe_ff003` for a quick test.
 Outputs: `fits_images_spisea/`, `centers_lum_spisea_cassum26.csv`,
@@ -68,11 +75,11 @@ once, the run stops instead of silently skipping the patch. Her files are never 
 Extensions must write to their own `WORK`; the isochrone cache is symlinked from
 the reproduction, so use `SKIP_ISO=1`. Bound-star selection is unchanged.
 ```bash
-source ~/doga_repro/env.sh
-python ~/doga_repro/make_tasks.py > ~/doga_repro/tasks_image.txt
-WORK=/scratch/nyd2jp/doga_ext/xy      EXT="--dark-remnants --wcs-cat"           SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
-WORK=/scratch/nyd2jp/doga_ext/proj_yz EXT="--dark-remnants --wcs-cat --proj yz" SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
-WORK=/scratch/nyd2jp/doga_ext/proj_zx EXT="--dark-remnants --wcs-cat --proj zx" SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
+source ~/clusterlight/env.sh
+python ~/clusterlight/make_tasks.py > ~/clusterlight/tasks_image.txt
+WORK=/scratch/nyd2jp/clusterlight/ext_xy      EXT="--dark-remnants --wcs-cat"           SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=/scratch/nyd2jp/clusterlight/proj_yz EXT="--dark-remnants --wcs-cat --proj yz" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=/scratch/nyd2jp/clusterlight/proj_zx EXT="--dark-remnants --wcs-cat --proj zx" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
 ```
 Colour gradients (`plot_color_gradients.py`, run as the last `color` step of the chain,
 or alone with `ONLY_COLOR=1`): `ratio` = R_eff(F275W)/R_eff(F814W) and
@@ -80,7 +87,7 @@ R_eff(F435W)/R_eff(F814W) vs age; `profile` = radial Delta(F275W - F814W) and
 Delta(F435W - F814W) relative to the innermost annulus, median over runs. Output: `WORK/plots_color/`.
 
 Comparing variants: `compare_variants.py --mcl 3000 --sigma sigma0p1 --variants
-"Doga (xy)=/scratch/nyd2jp/doga_repro" "dark remnants=/scratch/nyd2jp/doga_ext/xy"
-"yz=/scratch/nyd2jp/doga_ext/proj_yz" "zx=/scratch/nyd2jp/doga_ext/proj_zx"`.
+"Doga (xy)=/scratch/nyd2jp/clusterlight/repro" "dark remnants=/scratch/nyd2jp/clusterlight/ext_xy"
+"yz=/scratch/nyd2jp/clusterlight/proj_yz" "zx=/scratch/nyd2jp/clusterlight/proj_zx"`.
 It overlays R_eff vs age per eps_ff and prints the median spread between variants,
 which for the three projections is the orientation scatter.

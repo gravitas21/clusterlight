@@ -1,14 +1,14 @@
 #!/bin/bash
 # Submit the whole chain; each step waits for the previous one.
-#   bash ~/doga_repro/submit_all.sh            (all steps, reproduction in /scratch/nyd2jp/doga_repro)
-#   SKIP_ISO=1 bash ~/doga_repro/submit_all.sh (isochrone grid already built)
-#   WORK=/scratch/nyd2jp/doga_ext/proj_yz EXT="--proj yz" SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
-#   ONLY_COLOR=1 bash ~/doga_repro/submit_all.sh (just the colour-gradient plots on existing outputs)
+#   bash ~/clusterlight/submit_all.sh            (all steps, reproduction in /scratch/nyd2jp/clusterlight/repro)
+#   SKIP_ISO=1 bash ~/clusterlight/submit_all.sh (isochrone grid already built)
+#   WORK=/scratch/nyd2jp/clusterlight/proj_yz EXT="--proj yz" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+#   ONLY_COLOR=1 bash ~/clusterlight/submit_all.sh (just the colour-gradient plots on existing outputs)
 set -e
-R=~/doga_repro; S=$R/doga_repro.slurm
-export WORK=${WORK:-/scratch/nyd2jp/doga_repro} EXT=${EXT:-}
-mkdir -p /scratch/nyd2jp/doga_repro/logs "$WORK"
-if [ -n "$EXT" ] && [ "${WORK%/}" = /scratch/nyd2jp/doga_repro ]; then
+R=~/clusterlight; S=$R/clusterlight.slurm
+export WORK=${WORK:-/scratch/nyd2jp/clusterlight/repro} EXT=${EXT:-}
+mkdir -p /scratch/nyd2jp/clusterlight/logs "$WORK"
+if [ -n "$EXT" ] && [ "${WORK%/}" = /scratch/nyd2jp/clusterlight/repro ]; then
   echo "EXT needs its own WORK (the reproduction folder stays Doga's method)"; exit 1
 fi
 sub() { sbatch --parsable "$@"; }

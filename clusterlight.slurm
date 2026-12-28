@@ -1,14 +1,14 @@
 #!/bin/bash
 #SBATCH -A tan_jc -p standard -c 1 --mem=8G
-#SBATCH -o /scratch/nyd2jp/doga_repro/logs/%x.%A_%a.log
-# Usage (submit_all.sh does this):  sbatch -J <step> --export=ALL,STEP=<step> [--array=...] doga_repro.slurm
+#SBATCH -o /scratch/nyd2jp/clusterlight/logs/%x.%A_%a.log
+# Usage (submit_all.sh does this):  sbatch -J <step> --export=ALL,STEP=<step> [--array=...] clusterlight.slurm
 #   STEP = iso | image | center | fit | merge | avg | plot | sweep | color
-#   WORK = output folder (default: the reproduction, /scratch/nyd2jp/doga_repro)
+#   WORK = output folder (default: the reproduction, /scratch/nyd2jp/clusterlight/repro)
 #   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" (needs a WORK of its own)
 set -eo pipefail
-source ~/doga_repro/env.sh            # conda env + PYSYN_CDBS, SPISEA_MODELS
-R=~/doga_repro
-W=${WORK:-/scratch/nyd2jp/doga_repro}; W=${W%/}
+source ~/clusterlight/env.sh            # conda env + PYSYN_CDBS, SPISEA_MODELS
+R=~/clusterlight
+W=${WORK:-/scratch/nyd2jp/clusterlight/repro}; W=${W%/}
 I=${SLURM_ARRAY_TASK_ID:-0}
 DR="python $R/doga_run.py"
 case $STEP in
