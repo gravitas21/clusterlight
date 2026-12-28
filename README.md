@@ -1,0 +1,86 @@
+# Reproducing Doga Tamel's SPISEA R_eff figures on our runs
+
+Doga's code (github.com/dogatamel/dogacassum, `cassum26/dt_*.py`) is run
+**unmodified**: `doga_run.py` reads each script as text, swaps
+`/storage1/users/dtamel/cassum26/` for `/scratch/nyd2jp/doga_repro/`, replaces
+`MASS_CONFIGS` with the run folders found under `/scratch/nyd2jp/multiples/`
+and execs it. Nothing is ever written inside Doga's repository.
+
+Pipeline: iso (SPISEA grid, F814W/F435W/F275W at 400 pc) -> image (bound stars,
+1024^2, HST PSF) -> center -> fit (EFF, clipped mean) -> merge shards -> avg
+(median over runs) -> plot (Doga's cross-mass figures) -> sweep
+(`plot_eff_sweep.py`: R_eff vs age by eps_ff, the AAS slide 11 figure, not in
+Doga's repo).
+
+## One-time setup on Rivanna
+nbody6tools builds with `numpy.distutils`, so it needs Python <= 3.11 and numpy < 2.
+The current SPISEA release wants Python >= 3.11, so instead we use the pure-Python
+SPISEA copy from astr-leo, which matches our local model grids (grid 1.1). Doga's
+isochrones are solar metallicity (MIST v1.2 `z014`), so only that grid folder is copied.
+```bash
+# from astr-leo (about 2.6 GB in total)
+S=~/Documents/projects/synthetichr
+scp -r ~/Desktop/cac/scripts/doga_repro rivanna:~/doga_repro
+ssh rivanna 'mkdir -p ~/SPISEA_local ~/spisea_data/cdbs ~/spisea_data/models/evolution'
+rsync -a --exclude=__pycache__ $S/SPISEA/spisea/ rivanna:~/SPISEA_local/spisea/
+rsync -a --exclude=grid/phoenix/ $S/cdbs/ rivanna:~/spisea_data/cdbs/
+rsync -aR $S/evolution/./grid_version.txt $S/evolution/./MISTv1/v1.2/iso/z014 rivanna:~/spisea_data/models/evolution/
+# on Rivanna
+git clone https://github.com/dogatamel/dogacassum ~/dogacassum   # read only, never edit
+module load miniforge gcc
+conda create -y -n doga python=3.10 "numpy<2" scipy "astropy=5.3" pandas matplotlib natsort   # astropy 6 breaks the 2023 SPISEA copy
+cp ~/doga_repro/env.sh.example ~/doga_repro/env.sh
+source ~/doga_repro/env.sh          # always this, never a bare `module load` inside (doga)
+which python                        # must be ~/.conda/envs/doga/bin/python
+python -m pip install "setuptools<60" wheel setuptools_scm h5py tqdm
+python -m pip install --no-build-isolation "numpy<2" pysynphot git+https://github.com/juanfariaso/synthetic_cluster git+https://github.com/juanfariaso/nbody6tools
+source ~/doga_repro/env.sh && python ~/doga_repro/check_env.py
+```
+
+## Run (after the copy to /scratch/nyd2jp/multiples finishes)
+```bash
+source ~/doga_repro/env.sh
+python ~/doga_repro/check_env.py                    # all ok + run counts per set/eps/sigma
+python ~/doga_repro/make_tasks.py > ~/doga_repro/tasks_image.txt
+bash ~/doga_repro/submit_all.sh                     # chain of jobs, logs in /scratch/nyd2jp/doga_repro/logs
+```
+Restrict with e.g. `make_tasks.py --sets 3000 --eps sfe_ff003` for a quick test.
+Outputs: `fits_images_spisea/`, `centers_lum_spisea_cassum26.csv`,
+`master_params_spisea_cassum26[_avg].csv`, `plots_spisea[_png]/`, `plots_sweep/`.
+
+## Known differences from Doga's figures
+- M300 sigma = 1.0: ours is M300/sigma1p0/fiducial; Doga used a separate `M300_high_density` set, which may or may not be the same runs.
+- M300 here = plain (fixed-SE) `sfe_ff{}`; `_sebug` folders are never picked up.
+- M30000 runs used the old (SE-bug) code.
+- Image step's V band is skipped (no F555W grid; Doga's code allows that).
+
+## Extensions (ours, opt-in; Doga's method stays the default)
+Image-step options of `doga_run.py`, applied as checked text patches when her
+script is run: if her code changes so that an anchor no longer occurs exactly
+once, the run stops instead of silently skipping the patch. Her files are never written.
+- `--dark-remnants`: WD/NS/BH (kstar >= 10) give no light; this is the TODO in her own code
+  (matters for M30000 black holes).
+- `--proj yz|zx`: project along x or y instead of z. Centring and the bound cut stay 3-D.
+- `--wcs-cat`: FITS gets a sky WCS (tangent plane at an arbitrary RA=Dec=0, +x maps to -RA)
+  plus a pc WCS 'A', and each image gets `<label>_stars.csv.gz` (x, y, pixel, mass, age, kstar, mags).
+  A `PROJ`/`DARKREM` header card is added whenever any extension is on.
+
+Extensions must write to their own `WORK`; the isochrone cache is symlinked from
+the reproduction, so use `SKIP_ISO=1`. Bound-star selection is unchanged.
+```bash
+source ~/doga_repro/env.sh
+python ~/doga_repro/make_tasks.py > ~/doga_repro/tasks_image.txt
+WORK=/scratch/nyd2jp/doga_ext/xy      EXT="--dark-remnants --wcs-cat"           SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
+WORK=/scratch/nyd2jp/doga_ext/proj_yz EXT="--dark-remnants --wcs-cat --proj yz" SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
+WORK=/scratch/nyd2jp/doga_ext/proj_zx EXT="--dark-remnants --wcs-cat --proj zx" SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
+```
+Colour gradients (`plot_color_gradients.py`, run as the last `color` step of the chain,
+or alone with `ONLY_COLOR=1`): `ratio` = R_eff(F275W)/R_eff(F814W) and
+R_eff(F435W)/R_eff(F814W) vs age; `profile` = radial Delta(F275W - F814W) and
+Delta(F435W - F814W) relative to the innermost annulus, median over runs. Output: `WORK/plots_color/`.
+
+Comparing variants: `compare_variants.py --mcl 3000 --sigma sigma0p1 --variants
+"Doga (xy)=/scratch/nyd2jp/doga_repro" "dark remnants=/scratch/nyd2jp/doga_ext/xy"
+"yz=/scratch/nyd2jp/doga_ext/proj_yz" "zx=/scratch/nyd2jp/doga_ext/proj_zx"`.
+It overlays R_eff vs age per eps_ff and prints the median spread between variants,
+which for the three projections is the orientation scatter.

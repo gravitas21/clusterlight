@@ -1,0 +1,31 @@
+#!/bin/bash
+# Submit the whole chain; each step waits for the previous one.
+#   bash ~/doga_repro/submit_all.sh            (all steps, reproduction in /scratch/nyd2jp/doga_repro)
+#   SKIP_ISO=1 bash ~/doga_repro/submit_all.sh (isochrone grid already built)
+#   WORK=/scratch/nyd2jp/doga_ext/proj_yz EXT="--proj yz" SKIP_ISO=1 bash ~/doga_repro/submit_all.sh
+#   ONLY_COLOR=1 bash ~/doga_repro/submit_all.sh (just the colour-gradient plots on existing outputs)
+set -e
+R=~/doga_repro; S=$R/doga_repro.slurm
+export WORK=${WORK:-/scratch/nyd2jp/doga_repro} EXT=${EXT:-}
+mkdir -p /scratch/nyd2jp/doga_repro/logs "$WORK"
+if [ -n "$EXT" ] && [ "${WORK%/}" = /scratch/nyd2jp/doga_repro ]; then
+  echo "EXT needs its own WORK (the reproduction folder stays Doga's method)"; exit 1
+fi
+sub() { sbatch --parsable "$@"; }
+if [ -n "$ONLY_COLOR" ]; then
+  j=$(sub -J color -t 2:00:00 --export=ALL,STEP=color $S); echo "color  $j"; exit
+fi
+NT=$(wc -l < $R/tasks_image.txt); NFIT=${NFIT:-8}
+echo "WORK=$WORK  EXT='$EXT'  image tasks=$NT"
+dep=""
+if [ -z "$SKIP_ISO" ]; then
+  j=$(sub -J iso -t 3:00:00 --export=ALL,STEP=iso $S); dep="--dependency=afterok:$j"; echo "iso    $j"
+fi
+j=$(sub -J image -t ${IMG_TIME:-12:00:00} --array=0-$((NT-1)) $dep --export=ALL,STEP=image $S); echo "image  $j ($NT tasks)"
+j=$(sub -J center -t 2:00:00 --dependency=afterany:$j --export=ALL,STEP=center $S); echo "center $j"
+j=$(sub -J fit -t 6:00:00 --array=0-$((NFIT-1)) --dependency=afterok:$j --export=ALL,STEP=fit,NFIT=$NFIT $S); echo "fit    $j"
+j=$(sub -J merge -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=merge $S); echo "merge  $j"
+j=$(sub -J avg -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=avg $S); echo "avg    $j"
+j=$(sub -J plot -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=plot $S); echo "plot   $j"
+j=$(sub -J sweep -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=sweep $S); echo "sweep  $j"
+j=$(sub -J color -t 2:00:00 --dependency=afterok:$j --export=ALL,STEP=color $S); echo "color  $j"

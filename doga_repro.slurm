@@ -1,0 +1,40 @@
+#!/bin/bash
+#SBATCH -A tan_jc -p standard -c 1 --mem=8G
+#SBATCH -o /scratch/nyd2jp/doga_repro/logs/%x.%A_%a.log
+# Usage (submit_all.sh does this):  sbatch -J <step> --export=ALL,STEP=<step> [--array=...] doga_repro.slurm
+#   STEP = iso | image | center | fit | merge | avg | plot | sweep | color
+#   WORK = output folder (default: the reproduction, /scratch/nyd2jp/doga_repro)
+#   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" (needs a WORK of its own)
+set -eo pipefail
+source ~/doga_repro/env.sh            # conda env + PYSYN_CDBS, SPISEA_MODELS
+R=~/doga_repro
+W=${WORK:-/scratch/nyd2jp/doga_repro}; W=${W%/}
+I=${SLURM_ARRAY_TASK_ID:-0}
+DR="python $R/doga_run.py"
+case $STEP in
+  iso)    $DR iso --work $W ;;
+  image)  read MCL EPS SH NSH < <(sed -n "$((I+1))p" $R/tasks_image.txt)
+          $DR image --work $W $EXT -- --mcl $MCL --eps-ff $EPS --shard-index $SH --n-shards $NSH ;;
+  center) $DR center --work $W ;;
+  fit)    $DR fit --work $W -- --shard-index $I --n-shards ${NFIT:-8} ;;
+  merge)  W=$W python - <<'P'
+import glob, os, pandas as pd
+W = os.environ["W"] + "/"
+f = sorted(glob.glob(W + "master_params_spisea_cassum26.csv.shard*"))
+d = pd.concat([pd.read_csv(x, dtype={"run": str}) for x in f])
+d.to_csv(W + "master_params_spisea_cassum26.csv", index=False)
+print(len(f), "shards,", len(d), "rows; reliable", d["reliable"].mean())
+P
+          ;;
+  avg)    $DR avg --work $W ;;
+  plot)   $DR plot --work $W ;;
+  sweep)  for m in 3000 300 30000; do
+            python $R/plot_eff_sweep.py --mcl $m --avg $W/master_params_spisea_cassum26_avg.csv --out $W/plots_sweep/ || true
+          done ;;
+  color)  for m in 3000 300 30000; do
+            python $R/plot_color_gradients.py ratio --work $W --mcl $m || true
+            for s in sigma0p1 sigma1p0; do
+              python $R/plot_color_gradients.py profile --work $W --mcl $m --sigma $s || true
+            done
+          done ;;
+esac
