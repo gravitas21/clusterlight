@@ -3,3 +3,4 @@ tasks_image.txt
 __pycache__/
 *.pyc
 *.log
+.claude/

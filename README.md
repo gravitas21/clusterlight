@@ -109,3 +109,34 @@ Sigma_cloud 0.1, eps_ff 0.03 run:
   option reads birth times from it.
 - Locally no star hits Doga's "physically impossible age" fallback, but on Rivanna
   (M3000new) about half did; run check_ages.py there to see why.
+
+## Bound vs all stars, membership and field stars (opt-in)
+Doga's default renders only snowballing-bound stars in an adaptive box. The
+options below build the observer's view instead; each writes to its own `WORK`.
+
+| option | what it does |
+|---|---|
+| `--all-stars` | every star in the snapshot, bound or not (sets `--fov 20` unless given) |
+| `--fov PC` | fixed field of view in pc instead of 2 x 1.15 x r(99% bound mass) |
+| `--pm-cut N [--pm-err KMS]` | Gaia-like proper-motion membership: keep stars whose sky-plane velocity is within N robust sigma of the bound stars', after Gaussian errors (0.2 mas/yr at 400 pc = 0.38 km/s) |
+| `--field CSV` | Galactic field stars drawn at their sky density over the frame (CSV from `field_from_trilegal.py`) |
+| `FIT_EXT="--fit-bg"` | fit step: EFF + constant background `mu_bg`, the usual treatment of field contamination; R_eff from the EFF part only |
+
+FITS headers record `ALLSTARS`, `FOVFIX`, `PMCUT`, `PMERR`, `NFIELD`.
+`plot_bound_fraction.py` (the `bound` step, or `ONLY_BOUND=1`) plots NBOUND/NTOTAL vs age
+from the headers, and NSTARS/NTOTAL for selection variants; it works on the reproduction too.
+
+```bash
+source ~/clusterlight/env.sh
+python ~/clusterlight/make_tasks.py --sets 3000 > ~/clusterlight/tasks_image.txt
+C=/scratch/nyd2jp/clusterlight
+WORK=$C/allstars  EXT="--all-stars --fov 20"                    FIT_EXT="--fit-bg" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=$C/pm3       EXT="--all-stars --fov 20 --pm-cut 3 --pm-err 0.4" FIT_EXT="--fit-bg" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=$C/field     EXT="--all-stars --fov 20 --field $HOME/clusterlight/field_l209_b-19.csv" FIT_EXT="--fit-bg" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+ONLY_BOUND=1 bash ~/clusterlight/submit_all.sh          # bound fraction of the reproduction
+```
+Field catalogue: query TRILEGAL (photometric system HST/WFC3 UVIS) at the chosen
+line of sight over >= the frame area (20 pc at 400 pc = 8.2 deg^2), then
+`python field_from_trilegal.py out.dat --area 8.2 -o field_l209_b-19.csv`.
+Tested locally on a mock cluster (70% bound, fast escapers): all 128 option
+combinations patch and compile; EFF+background recovers R_eff to 1% on a synthetic profile.

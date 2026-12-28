@@ -2,9 +2,11 @@
 #SBATCH -A tan_jc -p standard -c 1 --mem=8G
 #SBATCH -o /scratch/nyd2jp/clusterlight/logs/%x.%A_%a.log
 # Usage (submit_all.sh does this):  sbatch -J <step> --export=ALL,STEP=<step> [--array=...] clusterlight.slurm
-#   STEP = iso | image | center | fit | merge | avg | plot | sweep | color
+#   STEP = iso | image | center | fit | merge | avg | plot | sweep | color | bound
 #   WORK = output folder (default: the reproduction, /scratch/nyd2jp/clusterlight/repro)
-#   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" (needs a WORK of its own)
+#   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" or
+#          "--all-stars --fov 20 --pm-cut 3 --pm-err 0.4 --field $HOME/clusterlight/field.csv" (needs its own WORK)
+#   FIT_EXT = fit-step options, e.g. "--fit-bg" (EFF + constant background)
 set -eo pipefail
 source ~/clusterlight/env.sh            # conda env + PYSYN_CDBS, SPISEA_MODELS
 R=~/clusterlight
@@ -16,7 +18,7 @@ case $STEP in
   image)  read MCL EPS SH NSH < <(sed -n "$((I+1))p" $R/tasks_image.txt)
           $DR image --work $W $EXT -- --mcl $MCL --eps-ff $EPS --shard-index $SH --n-shards $NSH ;;
   center) $DR center --work $W ;;
-  fit)    $DR fit --work $W -- --shard-index $I --n-shards ${NFIT:-8} ;;
+  fit)    $DR fit --work $W $FIT_EXT -- --shard-index $I --n-shards ${NFIT:-8} ;;
   merge)  W=$W python - <<'P'
 import glob, os, pandas as pd
 W = os.environ["W"] + "/"
@@ -37,4 +39,5 @@ P
               python $R/plot_color_gradients.py profile --work $W --mcl $m --sigma $s || true
             done
           done ;;
+  bound)  python $R/plot_bound_fraction.py --work $W --refresh ;;
 esac

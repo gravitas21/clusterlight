@@ -4,19 +4,24 @@
 #   SKIP_ISO=1 bash ~/clusterlight/submit_all.sh (isochrone grid already built)
 #   WORK=/scratch/nyd2jp/clusterlight/proj_yz EXT="--proj yz" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
 #   ONLY_COLOR=1 bash ~/clusterlight/submit_all.sh (just the colour-gradient plots on existing outputs)
+#   ONLY_BOUND=1 bash ~/clusterlight/submit_all.sh (just the bound-fraction plots, from FITS headers)
+#   WORK=/scratch/nyd2jp/clusterlight/allstars EXT="--all-stars --fov 20" FIT_EXT="--fit-bg" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
 set -e
 R=~/clusterlight; S=$R/clusterlight.slurm
-export WORK=${WORK:-/scratch/nyd2jp/clusterlight/repro} EXT=${EXT:-}
+export WORK=${WORK:-/scratch/nyd2jp/clusterlight/repro} EXT=${EXT:-} FIT_EXT=${FIT_EXT:-}
 mkdir -p /scratch/nyd2jp/clusterlight/logs "$WORK"
-if [ -n "$EXT" ] && [ "${WORK%/}" = /scratch/nyd2jp/clusterlight/repro ]; then
+if [ -n "$EXT$FIT_EXT" ] && [ "${WORK%/}" = /scratch/nyd2jp/clusterlight/repro ]; then
   echo "EXT needs its own WORK (the reproduction folder stays Doga's method)"; exit 1
 fi
 sub() { sbatch --parsable "$@"; }
+if [ -n "$ONLY_BOUND" ]; then
+  j=$(sub -J bound -t 1:00:00 --export=ALL,STEP=bound $S); echo "bound  $j"; exit
+fi
 if [ -n "$ONLY_COLOR" ]; then
   j=$(sub -J color -t 2:00:00 --export=ALL,STEP=color $S); echo "color  $j"; exit
 fi
 NT=$(wc -l < $R/tasks_image.txt); NFIT=${NFIT:-8}
-echo "WORK=$WORK  EXT='$EXT'  image tasks=$NT"
+echo "WORK=$WORK  EXT='$EXT'  FIT_EXT='$FIT_EXT'  image tasks=$NT"
 dep=""
 if [ -z "$SKIP_ISO" ]; then
   j=$(sub -J iso -t 3:00:00 --export=ALL,STEP=iso $S); dep="--dependency=afterok:$j"; echo "iso    $j"
@@ -29,3 +34,4 @@ j=$(sub -J avg -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=avg $S); ech
 j=$(sub -J plot -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=plot $S); echo "plot   $j"
 j=$(sub -J sweep -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=sweep $S); echo "sweep  $j"
 j=$(sub -J color -t 2:00:00 --dependency=afterok:$j --export=ALL,STEP=color $S); echo "color  $j"
+j=$(sub -J bound -t 1:00:00 --dependency=afterok:$j --export=ALL,STEP=bound $S); echo "bound  $j"

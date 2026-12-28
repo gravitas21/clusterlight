@@ -106,6 +106,120 @@ def _patch(src, old, new, what):
     return src.replace(old, new)
 
 
+def apply_selection(head, proj="xy", all_stars=False, fov=None, pm_cut=None,
+                    pm_err=0.0, field=None):
+    """Which stars go into the image, and the frame (all before the other patches).
+
+    all_stars  every star in the snapshot, not only the snowballing-bound ones;
+    fov        fixed field of view in pc (Doga: 2 x 1.15 x r(99% bound mass));
+    pm_cut     keep stars whose sky-plane velocity is within PM_CUT robust sigma of
+               the bound stars' (Gaia-like proper-motion membership), after adding
+               Gaussian errors of PM_ERR km/s per axis;
+    field      CSV of Galactic field stars (apparent mags in Doga's m_hst_* columns,
+               '# area_deg2=X' comment), drawn at their sky density over the frame."""
+    if not (all_stars or fov or pm_cut or field):
+        return head
+    h, v = PROJ_AXES[proj]
+    head = "import zlib\n" + head
+    if all_stars or pm_cut:
+        head = _patch(head, "    stars = stars_all[bound_mask]\n",
+                      f"    stars = stars_all if {bool(all_stars)} else stars_all[bound_mask]"
+                      "   # [doga_run --all-stars]\n"
+                      f"    _ref_bound = np.asarray(bound_mask, bool) if {bool(all_stars)} "
+                      "else np.ones(n_bound, bool)\n",
+                      "all-stars")
+    if pm_cut:
+        head = _patch(
+            head, "    valid_mass = (mass > 0) & np.isfinite(mass) & ~is_remnant\n",
+            f"    _vh = np.asarray(stars.v{h}, float); _vv = np.asarray(stars.v{v}, float)\n"
+            f"    if {float(pm_err)} > 0:\n"
+            "        _rp = np.random.default_rng(zlib.crc32(label.encode()) + 1)\n"
+            f"        _vh = _vh + _rp.normal(0.0, {float(pm_err)}, _vh.size)\n"
+            f"        _vv = _vv + _rp.normal(0.0, {float(pm_err)}, _vv.size)\n"
+            "    _v0h, _v0v = np.median(_vh[_ref_bound]), np.median(_vv[_ref_bound])\n"
+            "    _sh = 1.4826 * np.median(np.abs(_vh[_ref_bound] - _v0h))\n"
+            "    _sv = 1.4826 * np.median(np.abs(_vv[_ref_bound] - _v0v))\n"
+            f"    _pm_member = np.hypot((_vh - _v0h) / _sh, (_vv - _v0v) / _sv) < {float(pm_cut)}\n"
+            "    print(f\"    [doga_run] proper-motion members: {int(_pm_member.sum())}/{len(_pm_member)} \"\n"
+            f"          f\"(within {float(pm_cut)} robust sigma of the bound stars, errors {float(pm_err)} km/s)\")\n"
+            "    valid_mass = (mass > 0) & np.isfinite(mass) & ~is_remnant & _pm_member\n",
+            "pm-cut")
+    if fov:
+        head = _patch(head, "    boxsize = adaptive_boxsize(x, y, mass)\n",
+                      f"    boxsize = {float(fov)}   # [doga_run --fov] fixed field of view, pc\n",
+                      "fov")
+    if field:
+        head += (
+            "\n\n_FIELD_CACHE = {}\n\n\n"
+            "def _field_catalog(path):\n"
+            "    if path not in _FIELD_CACHE:\n"
+            "        import pandas as _pd\n"
+            "        area = None\n"
+            "        for line in open(path):\n"
+            "            if not line.startswith('#'):\n"
+            "                break\n"
+            "            if 'area_deg2=' in line:\n"
+            "                area = float(line.split('area_deg2=')[1].split()[0])\n"
+            "        if not area:\n"
+            "            raise SystemExit(f'{path}: needs a \"# area_deg2=X\" header line')\n"
+            "        _FIELD_CACHE[path] = (_pd.read_csv(path, comment='#'), area)\n"
+            "    return _FIELD_CACHE[path]\n")
+        head = _patch(
+            head,
+            "    psf_kw = hubble_psf_scale(1.0)\n"
+            "    images = render_bands(x, y, flux_by_band, GRID_SIZE, boxsize, psf_kw)\n",
+            f"    _fld, _fld_area = _field_catalog({field!r})\n"
+            "    _area = np.degrees(boxsize / DISTANCE) ** 2\n"
+            "    _rf = np.random.default_rng(zlib.crc32(label.encode()))\n"
+            "    _nf = int(_rf.poisson(len(_fld) * _area / _fld_area))\n"
+            "    _pick = _rf.integers(0, len(_fld), _nf)\n"
+            "    _xr = np.concatenate([x, _rf.uniform(-boxsize / 2, boxsize / 2, _nf)])\n"
+            "    _yr = np.concatenate([y, _rf.uniform(-boxsize / 2, boxsize / 2, _nf)])\n"
+            "    for _f, _c in FILTER_MAG_COL.items():\n"
+            "        _b = BAND_NAME[_f]\n"
+            "        if _b in flux_by_band:\n"
+            "            _m = _fld[_c].to_numpy(float)[_pick] if _c in _fld else np.full(_nf, np.nan)\n"
+            "            flux_by_band[_b] = np.concatenate([flux_by_band[_b], magnitudes_to_flux(_m, _f)])\n"
+            "    print(f\"    [doga_run] field stars: {_nf} over {_area:.3f} deg2\")\n"
+            "    psf_kw = hubble_psf_scale(1.0)\n"
+            "    images = render_bands(_xr, _yr, flux_by_band, GRID_SIZE, boxsize, psf_kw)\n",
+            "field")
+    tags = (f"        hdr['ALLSTARS'] = ({bool(all_stars)}, 'all stars, not only bound')\n"
+            f"        hdr['FOVFIX'] = ({float(fov or 0)}, 'fixed field of view [pc], 0 = Doga adaptive')\n"
+            f"        hdr['PMCUT'] = ({float(pm_cut or 0)}, 'proper-motion cut [robust sigma], 0 = none')\n"
+            f"        hdr['PMERR'] = ({float(pm_err)}, 'velocity error per axis [km/s]')\n"
+            + ("        hdr['NFIELD'] = (_nf, 'Galactic field stars added')\n" if field else ""))
+    return _patch(head,
+                  "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  tags + "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  "selection header")
+
+
+def apply_fit_background(head, body):
+    """--fit-bg: EFF plus a constant sky term mu_bg (mag/arcsec^2), fitted in flux."""
+    head = _patch(head, "FIT_P0     = lambda mu_min, r_med: [mu_min, r_med, 2.0]",
+                  "FIT_P0     = lambda mu_min, r_med: [mu_min, r_med, 2.0, mu_min + 8.0]   # [doga_run --fit-bg]",
+                  "fit-bg p0")
+    head = _patch(head, "FIT_BOUNDS = ([-30, 1e-3, 0.1], [60, 50, 10])",
+                  "FIT_BOUNDS = ([-30, 1e-3, 0.1, -30], [60, 50, 10, 90])   # [doga_run --fit-bg]",
+                  "fit-bg bounds")
+    head = _patch(head,
+                  "def eff_profile_mag(r, mu_0, a, gamma):\n"
+                  "    return mu_0 + 1.25 * gamma * np.log10(1.0 + (r / a) ** 2)\n",
+                  "def eff_profile_mag(r, mu_0, a, gamma, mu_bg):   # [doga_run --fit-bg]\n"
+                  "    f = 10.0 ** (-0.4 * (mu_0 + 1.25 * gamma * np.log10(1.0 + (r / a) ** 2)))\n"
+                  "    return -2.5 * np.log10(f + 10.0 ** (-0.4 * mu_bg))\n",
+                  "fit-bg model")
+    head = _patch(head, "(mu_lo, a_lo, gamma_lo), (mu_hi, a_hi, gamma_hi) = FIT_BOUNDS",
+                  "(mu_lo, a_lo, gamma_lo, *_), (mu_hi, a_hi, gamma_hi, *_) = FIT_BOUNDS",
+                  "fit-bg bound check")
+    body = _patch(body, "mu_0, a_eff, gamma_val = popt",
+                  "mu_0, a_eff, gamma_val, mu_bg_fit = popt", "fit-bg popt")
+    body = _patch(body, "'mu_0': mu_0, 'gamma': gamma_val,",
+                  "'mu_0': mu_0, 'mu_bg': mu_bg_fit, 'gamma': gamma_val,", "fit-bg row")
+    return head, body
+
+
 def apply_extensions(head, dark_remnants=False, proj="xy", wcs_cat=False):
     if dark_remnants:   # her own TODO (comment above the line): kstar>=10 emit no light
         head = _patch(head, "is_remnant = np.zeros_like(mass, dtype=bool)",
@@ -187,12 +301,34 @@ def main():
                    help="projection plane: xy (Doga's), yz or zx")
     g.add_argument("--wcs-cat", action="store_true",
                    help="WCS headers (sky + pc) and a per-star catalogue <label>_stars.csv.gz")
+    s = ap.add_argument_group("star selection and frame (image step)")
+    s.add_argument("--all-stars", action="store_true",
+                   help="every star, not only the bound ones (sets --fov 20 if not given)")
+    s.add_argument("--fov", type=float, default=None,
+                   help="fixed field of view in pc (default: Doga's adaptive box)")
+    s.add_argument("--pm-cut", type=float, default=None,
+                   help="proper-motion membership: keep stars within N robust sigma "
+                        "of the bound stars' sky-plane velocity")
+    s.add_argument("--pm-err", type=float, default=0.0,
+                   help="Gaussian velocity error per axis before the cut, km/s "
+                        "(0.2 mas/yr at 400 pc = 0.38 km/s)")
+    s.add_argument("--field", default=None,
+                   help="Galactic field-star CSV (field_from_trilegal.py) drawn over the frame")
+    ap.add_argument("--fit-bg", action="store_true",
+                    help="fit step: EFF + constant background (use with --all-stars/--field)")
     ap.add_argument("--iso-from", default="/scratch/nyd2jp/clusterlight/repro/",
                     help="reuse this work folder's isochrone cache when --work has none")
     a = ap.parse_args(argv)
+    if a.all_stars and not a.fov:
+        a.fov = 20.0
+    if a.field:
+        a.field = os.path.abspath(no_standard(a.field))
+        if not os.path.isfile(a.field):
+            raise SystemExit(f"--field: no file {a.field}")
     work = os.path.join(os.path.abspath(a.work), "")
     os.makedirs(work, exist_ok=True)
-    ext = a.dark_remnants or a.proj != "xy" or a.wcs_cat
+    sel = a.all_stars or a.fov or a.pm_cut or a.field
+    ext = a.dark_remnants or a.proj != "xy" or a.wcs_cat or sel or a.fit_bg
     repro = os.path.join(os.path.abspath("/scratch/nyd2jp/clusterlight/repro/"), "")
     if ext and work == repro:
         raise SystemExit("[doga_run] extensions write to their own --work, e.g. "
@@ -208,10 +344,17 @@ def main():
     src = open(path).read().replace(DOGA_OUT, work)
     head, body = split_main(src)
     if a.step == "image":
+        head = apply_selection(head, a.proj, a.all_stars, a.fov, a.pm_cut, a.pm_err, a.field)
         head = apply_extensions(head, a.dark_remnants, a.proj, a.wcs_cat)
         if ext:
-            print(f"[doga_run] extensions: dark_remnants={a.dark_remnants} "
-                  f"proj={a.proj} wcs_cat={a.wcs_cat}", flush=True)
+            print(f"[doga_run] extensions: dark_remnants={a.dark_remnants} proj={a.proj} "
+                  f"wcs_cat={a.wcs_cat} all_stars={a.all_stars} fov={a.fov} "
+                  f"pm_cut={a.pm_cut} pm_err={a.pm_err} field={a.field}", flush=True)
+    elif a.step in ("fit", "diag") and a.fit_bg:
+        if a.step == "diag":
+            raise SystemExit("--fit-bg is for the fit step only")
+        head, body = apply_fit_background(head, body)
+        print("[doga_run] fit: EFF + constant background", flush=True)
 
     sys.dont_write_bytecode = True
     sys.path.insert(0, a.doga)  # diag imports dt_fit_* by name
