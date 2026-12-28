@@ -91,3 +91,21 @@ Comparing variants: `compare_variants.py --mcl 3000 --sigma sigma0p1 --variants
 "yz=/scratch/nyd2jp/clusterlight/proj_yz" "zx=/scratch/nyd2jp/clusterlight/proj_zx"`.
 It overlays R_eff vs age per eps_ff and prints the median spread between variants,
 which for the three projections is the orientation scatter.
+
+## Per-star ages (investigation, 2026-12-28)
+`check_ages.py RUN_DIR ...` compares, per snapshot, Doga's per-star ages with the
+birth log `gradual.97` (a SINGLE/BINARY line for every star born after t=0, NAME
+unique; stars without a line are present at t=0). Findings on a local M3000,
+Sigma_cloud 0.1, eps_ff 0.03 run:
+- `sev.83` rows are `TTOT I NAME KW ...`. Doga's `extract_star_data(..., names_column=1)`
+  matches on the array index `I`, not `NAME`: masses agree with conf.3 for 260/802
+  stars that way vs 802/802 on column 2. Most single-star epochs go to the wrong stars
+  (median age error 0.6-1.7 Myr).
+- With column 2, sev epochs equal the gradual.97 birth times for single stars
+  (99.4% within 0.1 Myr at 10 Myr).
+- Binary members (~55% of stars) are not in sev.83 and get the snapshot age:
+  at 10 Myr they are given 10 Myr while their median true age is 7 Myr.
+- gradual.97 covers every star, binaries included, so the planned `--birth-ages`
+  option reads birth times from it.
+- Locally no star hits Doga's "physically impossible age" fallback, but on Rivanna
+  (M3000new) about half did; run check_ages.py there to see why.
