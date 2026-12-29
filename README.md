@@ -232,3 +232,22 @@ Allowed on the reproduction too.
 **Size-mass.** `plot_size_mass.py --work W`: R_eff vs mass (bound stellar mass from
 `half_mass.csv` if present, else the M_cl label) at 3/10/20 Myr, by eps_ff, with bootstrap
 error bars and the PHANGS/LEGUS relation (Brown & Gnedin 2021; check A, B in the paper).
+
+## Differential reddening by the residual gas (`--gas-dust`)
+nbody6SF's gas is an analytic sphere at the simulation origin, rho ~ r^-KRHO inside AP,
+whose mass falls linearly to zero as stars form (KZ(14)=5; `xtrnl0.F`, `intgrt.F`).
+`gas_dust.py` reads each run's gas history (output.txt 'GAS EXPULSION' lines, else the
+input file) and gives every star the A_V of the gas column between it and the observer
+(+line of sight of `--proj`), from its simulation-frame position and the snapshot's gas
+mass: exact closed form, N_H/A_V = 2.21e21 (193 mag per g cm^-2), CCM89 per band.
+`--gas-core` (0.005 pc) keeps the centre finite; `--gas-dust-scale` (1) < 1 for clumpy or
+cleared gas: the smooth sphere has no feedback cavities, so scale 1 is an upper bound.
+Headers GASDUST, GASMASS, GASAVMED, GASCORE, GASSCALE, GASSRC. Combines with `--av`.
+
+Local M3000 Sigma0.1 eps0.03 run (gas gone at ~6 Myr): median per-star A_V 12.6 mag at
+1 Myr, 6.7 at 3 Myr, 1.8 at 5 Myr, 0 at 6 Myr; at 1 Myr essentially no light escapes.
+Tests: closed form = quadrature to 1e-14, column integrated over the sky = gas mass.
+```bash
+WORK=/scratch/nyd2jp/clusterlight/gasdust     EXT="--gas-dust"                        SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+WORK=/scratch/nyd2jp/clusterlight/gasdust_0p3 EXT="--gas-dust --gas-dust-scale 0.3"   SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
+```

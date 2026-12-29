@@ -14,7 +14,7 @@ STEP: iso | image | center | fit | avg | plot | diag
   diag   dt_eff_fit_diagnostic_spisea.py
 Options that change the method (own --work; see --help): --dark-remnants, --proj,
 --wcs-cat, --all-stars, --fov, --pm-cut/--pm-err, --field, --fit-bg, --ages,
---sev-name-fix, --birth-ages, --av/--av-sigma/--rv.
+--sev-name-fix, --birth-ages, --av/--av-sigma/--rv, --gas-dust.
 
 Doga's repository is only read, never written: the script's source is read
 as text, its hard-coded paths are swapped for ours, and it is exec'd here
@@ -33,6 +33,8 @@ import os
 import re
 import sys
 import textwrap
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 STEPS = {
     "iso": "dt_build_isochrone_grid_rgu.py",
@@ -401,13 +403,15 @@ def _atomic_savez(path, **arrs):
 
 def _load_star_cache(path):
     z = dict(np.load(path))
-    st = _CachedStars(**{k: z[k] for k in _STAR_COLS}, idx=np.arange(len(z["x"])))
+    st = _CachedStars(**{k: z[k] for k in z if k != "bound" and not k.startswith("photo_")},
+                      idx=np.arange(len(z["x"])))
     return st, z["bound"].astype(bool)
 
 
 def _save_star_cache(path, st, bound):
+    cols = [k for k in _STAR_COLS + ("gx", "gy", "gz") if hasattr(st, k)]
     _atomic_savez(path, bound=np.asarray(bound, bool),
-                  **{k: np.asarray(getattr(st, k), float if k != "name" else np.int64) for k in _STAR_COLS})
+                  **{k: np.asarray(getattr(st, k), float if k != "name" else np.int64) for k in cols})
 
 
 def _cached_photo(path, idx, age_myr, mass, iso_grid):
@@ -436,6 +440,7 @@ def apply_star_cache(head, cache_dir, agesrc="doga"):
     frame do not change it, so variants share it. Outputs are identical with or without."""
     if not cache_dir:
         return head
+    head = apply_gas_frame(head)          # so later --gas-dust variants can share the cache
     d = os.path.join(os.path.abspath(cache_dir), agesrc)
     head = _patch(head,
                   "    sn = Reader.read_snapshot(folder, time=time)\n"
@@ -463,6 +468,52 @@ def apply_star_cache(head, cache_dir, agesrc="doga"):
                   "photo = _cached_photo(_cf, np.asarray(stars.idx)[valid_mass], age_myr, mass, iso_grid)",
                   "star-cache photometry")
     return head + f"\n\nSTAR_CACHE_DIR = {d!r}\n" + STAR_CACHE_CODE
+
+
+def apply_gas_frame(head):
+    """Keep each star's simulation-frame position (gx, gy, gz) before Doga's to_center:
+    nbody6SF's gas sphere sits at the simulation origin (KZ(31)=0, no c.m. shifts)."""
+    if "stars.gx = " in head:
+        return head
+    return _patch(head, "    stars = snap.stars\n",
+                  "    stars = snap.stars\n"
+                  "    stars.gx = np.asarray(stars.x, float).copy()   # [doga_run] gas frame\n"
+                  "    stars.gy = np.asarray(stars.y, float).copy()\n"
+                  "    stars.gz = np.asarray(stars.z, float).copy()\n",
+                  "gas frame")
+
+
+def apply_gas_dust(head, proj="xy", core_pc=0.005, scale=1.0, rv=3.1):
+    """Differential extinction by the run's residual gas (gas_dust.py): per-star A_V from the
+    column of nbody6SF's power-law gas sphere between the star and the observer (+ line of
+    sight of the projection), with the gas mass of that snapshot; CCM89 per band."""
+    head = "import sys\n" + apply_gas_frame(head)
+    ratios = {c: round(ccm89(l, rv), 4) for c, l in PIVOT_UM.items()}
+    head = _patch(head, "    photo = iso_grid.query(age_myr, mass)\n",
+                  "    photo = iso_grid.query(age_myr, mass)\n"
+                  f"    sys.path.insert(0, {HERE!r})   # [doga_run --gas-dust]\n"
+                  "    import gas_dust as _gd\n"
+                  "    _gm = _gd.gas_model(folder, Reader)\n"
+                  "    _avgas, _mgas = _gd.column_av((np.asarray(stars.gx)[valid_mass], "
+                  "np.asarray(stars.gy)[valid_mass], np.asarray(stars.gz)[valid_mass]),\n"
+                  f"                                  _gm, time, {proj!r}, {float(core_pc)}, {float(scale)})\n"
+                  f"    for _c, _r in {ratios!r}.items():\n"
+                  "        if _c in photo:\n"
+                  "            photo[_c] = photo[_c] + _r * _avgas\n"
+                  "    print(f\"    [doga_run --gas-dust] gas {_mgas:.0f} Msun ({_gm['src']}); A_V median \"\n"
+                  "          f\"{np.median(_avgas) if len(_avgas) else 0:.2f}, >10 mag for \"\n"
+                  "          f\"{np.mean(_avgas > 10) if len(_avgas) else 0:.0%} of stars\")\n",
+                  "gas dust")
+    return _patch(head,
+                  "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  "        hdr['GASDUST'] = (True, 'A_V from residual nbody6SF gas (gas_dust.py)')\n"
+                  "        hdr['GASMASS'] = (_mgas, 'residual gas mass this snapshot [Msun]')\n"
+                  "        hdr['GASAVMED'] = (float(np.median(_avgas)) if len(_avgas) else 0.0, 'median per-star A_V [mag]')\n"
+                  f"        hdr['GASCORE'] = ({float(core_pc)}, 'core radius of the gas column [pc]')\n"
+                  f"        hdr['GASSCALE'] = ({float(scale)}, 'dust scale factor (1 = smooth sphere)')\n"
+                  "        hdr['GASSRC'] = (_gm['src'], 'gas history source')\n"
+                  "        hdul.append(fits.ImageHDU(data=img.astype(np.float32), header=hdr, name=band_name))",
+                  "gas dust header")
 
 
 def apply_extensions(head, dark_remnants=False, proj="xy", wcs_cat=False):
@@ -583,6 +634,11 @@ def main():
     x.add_argument("--av-sigma", type=float, default=0.0,
                    help="differential extinction: log-normal scatter of per-star A_V")
     x.add_argument("--rv", type=float, default=3.1, help="R_V for CCM89")
+    x.add_argument("--gas-dust", action="store_true",
+                   help="per-star A_V from the run's residual gas sphere (gas_dust.py)")
+    x.add_argument("--gas-core", type=float, default=0.005, help="--gas-dust core radius [pc]")
+    x.add_argument("--gas-dust-scale", type=float, default=1.0,
+                   help="--gas-dust: dust scale (1 = smooth sphere; <1 for clumpy/cleared gas)")
     ap.add_argument("--star-cache", default=None,
                     help="image step: cache star tables and photometry per snapshot here "
                          "(e.g. /scratch/nyd2jp/clusterlight/star_cache); shared by variants, "
@@ -614,7 +670,7 @@ def main():
     sel = a.all_stars or a.fov or a.pm_cut or a.field
     ages = parse_ages(a.ages) if a.ages else None
     method = (a.dark_remnants or a.proj != "xy" or a.wcs_cat or sel or a.sev_name_fix
-              or a.birth_ages or a.av)
+              or a.birth_ages or a.av or a.gas_dust)
     ext = method or a.fit_bg or bool(ages)
     repro = os.path.join(os.path.abspath("/scratch/nyd2jp/clusterlight/repro/"), "")
     if ext and work == repro:
@@ -635,6 +691,8 @@ def main():
         head = apply_extensions(head, a.dark_remnants, a.proj, a.wcs_cat)
         head = apply_age_source(head, a.sev_name_fix, a.birth_ages)
         head = apply_extinction(head, a.av, a.av_sigma, a.rv)
+        if a.gas_dust:
+            head = apply_gas_dust(head, a.proj, a.gas_core, a.gas_dust_scale, a.rv)
         head = apply_star_cache(head, a.star_cache and no_standard(a.star_cache),
                                 "birth" if a.birth_ages else "sevname" if a.sev_name_fix else "doga")
         if ages:
@@ -644,7 +702,7 @@ def main():
                   f"wcs_cat={a.wcs_cat} all_stars={a.all_stars} fov={a.fov} "
                   f"pm_cut={a.pm_cut} pm_err={a.pm_err} field={a.field} "
                   f"sev_name_fix={a.sev_name_fix} birth_ages={a.birth_ages} "
-                  f"av={a.av} av_sigma={a.av_sigma} rv={a.rv} "
+                  f"av={a.av} av_sigma={a.av_sigma} rv={a.rv} gas_dust={a.gas_dust} "
                   f"ages={ages if ages else 'Doga 1-20'}", flush=True)
     elif a.step in ("fit", "diag") and a.fit_bg:
         if a.step == "diag":

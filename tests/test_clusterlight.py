@@ -30,17 +30,19 @@ def _src(step):
 def test_image_patches_every_combination():
     head, _ = _src("image")
     n = 0
-    for (proj, al, fov, pm, fld, dr, wc, sv, ba, av, sc) in itertools.product(
+    for (proj, al, fov, pm, fld, dr, wc, sv, ba, av, sc, gas) in itertools.product(
             d.PROJ_AXES, [0, 1], [None, 15.0], [None, 3.0], [None, "/x.csv"], [0, 1], [0, 1],
-            [0, 1], [0, 1], [(0, 0), (1.0, 0.3)], [None, "/tmp/cache"]):
+            [0, 1], [0, 1], [(0, 0), (1.0, 0.3)], [None, "/tmp/cache"], [0, 1]):
         h = d.apply_selection(head, proj, al, fov, pm, 0.4, fld)
         h = d.apply_extensions(h, dr, proj, wc)
         h = d.apply_age_source(h, sv, ba)
         h = d.apply_extinction(h, av[0], av[1], 3.1)
+        if gas:
+            h = d.apply_gas_dust(h, proj)
         h = d.apply_star_cache(h, sc)
         compile(h, "image", "exec")
         n += 1
-    assert n == 3 * 2 ** 10
+    assert n == 3 * 2 ** 11
 
 
 def test_image_body_age_labels():
@@ -134,6 +136,43 @@ def test_block_bootstrap_keeps_views_together():
     naive = boot_stat(m.drop(columns="phys_run"), "r_eff_pc_mean", ["g"]).iloc[0]
     w = lambda b: b.hi - b.lo
     assert abs(w(blk) / w(one) - 1) < 0.35 and w(naive) < 0.75 * w(blk)
+
+
+def _toy_gas():
+    return dict(k=1.5, ap_pc=1.2, mstar=1500.0, tstar=0.27, src="toy",
+                t_myr=np.array([0.0, 6.0]), mgas=np.array([3000.0, 0.0]))
+
+
+def test_gas_column_closed_form_matches_quadrature():
+    import gas_dust as gd
+    from scipy.integrate import quad
+    m, rng = _toy_gas(), np.random.default_rng(7)
+    pos = rng.uniform(-1.0, 1.0, (3, 25))
+    av, mg = gd.column_av(pos, m, 1.0, core_pc=0.005)
+    ap, k = m["ap_pc"], m["k"]
+    rho0 = mg / (4 * np.pi * ap ** 3 * gd._shape_integral(k, 0.005 / ap))
+    for i in range(25):
+        R2 = pos[0, i] ** 2 + pos[1, i] ** 2
+        if R2 >= ap ** 2:
+            assert av[i] == 0
+            continue
+        zm = np.sqrt(ap ** 2 - R2)
+        z0 = min(max(pos[2, i], -zm), zm)
+        ref = quad(lambda s: rho0 * ((R2 + s * s + 0.005 ** 2) / ap ** 2) ** (-k / 2), z0, zm,
+                   limit=400, points=[0] if z0 < 0 else None)[0] * gd.MSUN_PC2_TO_G_CM2 * gd.AV_PER_G_CM2
+        assert (av[i] == 0) if ref == 0 else abs(av[i] / ref - 1) < 1e-6   # in front of the gas: 0
+
+
+def test_gas_column_conserves_mass_and_follows_depletion():
+    import gas_dust as gd
+    m = _toy_gas()
+    ap, n = m["ap_pc"], 800
+    xs = (np.arange(n) + 0.5) / n * 2 * ap - ap
+    X, Y = np.meshgrid(xs, xs)
+    for t, mexp in ((0.0, 3000.0), (3.0, 1500.0), (6.5, 0.0)):
+        av, mg = gd.column_av((X.ravel(), Y.ravel(), np.full(X.size, -10 * ap)), m, t)
+        mass = (av / gd.AV_PER_G_CM2 / gd.MSUN_PC2_TO_G_CM2).sum() * (2 * ap / n) ** 2
+        assert abs(mg - mexp) < 1e-9 and abs(mass - mexp) < 0.01 * max(mexp, 1)
 
 
 def test_bootstrap_band_brackets_median():
