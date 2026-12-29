@@ -6,6 +6,7 @@
 #   ONLY_COLOR=1 bash ~/clusterlight/submit_all.sh (just the colour-gradient plots on existing outputs)
 #   ONLY_BOUND=1 bash ~/clusterlight/submit_all.sh (just the bound-fraction plots, from FITS headers)
 #   ONLY_PROJ3=1 bash ~/clusterlight/submit_all.sh (xy+yz+zx as realizations -> clusterlight/proj3, then avg and plots)
+#   WORK=.../gasdust ONLY_DUSTVIS=1 bash ~/clusterlight/submit_all.sh (light escaping the gas, vs REF=repro)
 #   ONLY_HALFMASS=1 bash ~/clusterlight/submit_all.sh (R_hm from the snapshots, then R_eff/R_hm plots)
 #   WORK=/scratch/nyd2jp/clusterlight/noise_1000s NOISE_SRC=/scratch/nyd2jp/clusterlight/repro NOISE_EXT="--exptime 1000" bash ~/clusterlight/submit_all.sh
 #     (noise instead of iso+image; then centre, fit ... on the noisy copies)
@@ -24,6 +25,9 @@ if [ -n "$ONLY_PROJ3" ]; then
   for st in avg sweep color; do
     j=$(sub -J $st -t 1:00:00 --dependency=afterok:$j --export=ALL,STEP=$st $S); echo "$st $j"
   done; exit
+fi
+if [ -n "$ONLY_DUSTVIS" ]; then
+  j=$(sub -J dustvis -t 1:00:00 --export=ALL,STEP=dustvis $S); echo "dustvis $j"; exit
 fi
 if [ -n "$ONLY_HALFMASS" ]; then
   NH=${NHM:-16}

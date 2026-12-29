@@ -3,7 +3,7 @@
 #SBATCH -o /scratch/nyd2jp/clusterlight/logs/%x.%A_%a.log
 # Usage (submit_all.sh does this):  sbatch -J <step> --export=ALL,STEP=<step> [--array=...] clusterlight.slurm
 #   STEP = iso | image | noise | center | fit | merge | avg | plot | sweep | color | bound
-#          | halfmass (array, NHM shards) | halfplot | combine (3 projections -> WORK)
+#          | halfmass (array, NHM shards) | halfplot | combine (3 projections -> WORK) | dustvis (WORK vs REF)
 #   WORK = output folder (default: the reproduction, /scratch/nyd2jp/clusterlight/repro)
 #   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" or
 #          "--all-stars --fov 20 --pm-cut 3 --pm-err 0.4 --field $HOME/clusterlight/field.csv" (needs its own WORK)
@@ -46,6 +46,7 @@ P
   bound)  python $R/plot_bound_fraction.py --work $W --refresh ;;
   combine) C=/scratch/nyd2jp/clusterlight
            python $R/combine_projections.py --out $W --works $C/repro:xy $C/proj_yz:yz $C/proj_zx:zx ;;
+  dustvis) python $R/plot_dust_visibility.py --work $W --ref ${REF:-/scratch/nyd2jp/clusterlight/repro} --refresh ;;
   halfmass) python $R/half_mass.py table --work $W $HM_EXT --shard-index $I --n-shards ${NHM:-16} ;;
   halfplot) for c in r_eff_pc_median r_eff_efffit_pc_median; do
               python $R/half_mass.py plot --work $W --col $c || true
