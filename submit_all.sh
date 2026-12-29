@@ -5,6 +5,7 @@
 #   WORK=/scratch/nyd2jp/clusterlight/proj_yz EXT="--proj yz" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
 #   ONLY_COLOR=1 bash ~/clusterlight/submit_all.sh (just the colour-gradient plots on existing outputs)
 #   ONLY_BOUND=1 bash ~/clusterlight/submit_all.sh (just the bound-fraction plots, from FITS headers)
+#   ONLY_PROJ3=1 bash ~/clusterlight/submit_all.sh (xy+yz+zx as realizations -> clusterlight/proj3, then avg and plots)
 #   ONLY_HALFMASS=1 bash ~/clusterlight/submit_all.sh (R_hm from the snapshots, then R_eff/R_hm plots)
 #   WORK=/scratch/nyd2jp/clusterlight/noise_1000s NOISE_SRC=/scratch/nyd2jp/clusterlight/repro NOISE_EXT="--exptime 1000" bash ~/clusterlight/submit_all.sh
 #     (noise instead of iso+image; then centre, fit ... on the noisy copies)
@@ -17,6 +18,13 @@ if [ -n "$EXT$FIT_EXT$NOISE_SRC" ] && [ "${WORK%/}" = /scratch/nyd2jp/clusterlig
   echo "EXT needs its own WORK (the reproduction folder stays Doga's method)"; exit 1
 fi
 sub() { sbatch --parsable "$@"; }
+if [ -n "$ONLY_PROJ3" ]; then
+  export WORK=/scratch/nyd2jp/clusterlight/proj3; mkdir -p $WORK
+  j=$(sub -J combine -t 0:30:00 --export=ALL,STEP=combine $S); echo "combine $j"
+  for st in avg sweep color; do
+    j=$(sub -J $st -t 1:00:00 --dependency=afterok:$j --export=ALL,STEP=$st $S); echo "$st $j"
+  done; exit
+fi
 if [ -n "$ONLY_HALFMASS" ]; then
   NH=${NHM:-16}
   j=$(sub -J halfmass -t 6:00:00 --array=0-$((NH-1)) --export=ALL,STEP=halfmass,NHM=$NH $S); echo "halfmass $j"

@@ -20,7 +20,13 @@ pixels at the given distance, over nexp exposures of exptime/nexp each:
     counts = signal + sky + dark  (Poisson)  + read noise N(0, sqrt(nexp n_nat) RN)
 then sky and dark are subtracted, as in a reduced image, and the result goes back
 to Doga's flux units. Cosmic rays are assumed rejected; CTE and bleeding ignored.
-Saturation: a Doga pixel whose brightest detector pixel would exceed the full
+Saturation per star (default when the image has a --wcs-cat catalogue): each
+star's electrons follow from its catalogue magnitude, with SPISEA's flux0 recovered
+from the clean image (Doga renormalises it to the summed flux of the stars in the
+frame); a star saturates when counts x PEAK / nexp exceed the full well. 'cap'
+removes its excess light, rendered with Doga's PSF (synthetic_cluster, else a
+Gaussian; header PSFSRC). Headers NSATSTAR, FLUX0, SATMETH=star.
+Saturation per pixel (no catalogue): a Doga pixel whose brightest detector pixel would exceed the full
 well in one exposure (counts x PEAK / nexp, i.e. one star dominates the Doga
 pixel) is counted in NSATPIX. 'keep' (default) leaves its value, as for photometry
 recovered from short exposures; 'cap' caps it at the full-well level, as for a
@@ -79,21 +85,73 @@ def block_sum(img, k):
     return img[:n * k, :n * k].reshape(n, k, n, k).sum(axis=(1, 3))
 
 
-def noisy_band(img, hdr, band, exptime, nexp, distance, saturation, rng):
+SPISEA_MAG0 = 0.03     # SPISEA's Vega magnitude zero point (synthetic.get_filter_info)
+
+
+def doga_psf(n, sigma_pix):
+    """Doga's PSF kernel (render_bands: select_psf('HST', grid_size=2n, **hubble_psf_scale(1.0)))
+    when synthetic_cluster imports, else a unit Gaussian of sigma_pix pixels."""
+    try:
+        from synthetic_cluster.instrument.psf import select_psf, hubble_psf_scale
+        return select_psf("HST", grid_size=2 * n, **hubble_psf_scale(1.0)), "synthetic_cluster HST"
+    except Exception:
+        yy, xx = np.mgrid[-n:n, -n:n]
+        g = np.exp(-(xx ** 2 + yy ** 2) / (2 * sigma_pix ** 2))
+        return g / g.sum(), f"gaussian sigma={sigma_pix} pix (synthetic_cluster not importable)"
+
+
+def render_like_doga(px, py, flux, n, psf):
+    """Delta sources at catalogue pixels, convolved as in Doga's render_bands."""
+    from scipy.signal import fftconvolve
+    ix, iy = np.floor(px - 0.5).astype(int), np.floor(py - 0.5).astype(int)
+    ok = (ix >= 0) & (ix < n) & (iy >= 0) & (iy < n)
+    g = np.zeros((n, n))
+    np.add.at(g, (iy[ok], ix[ok]), flux[ok])
+    pad = np.pad(g, ((n, n), (n, n)))
+    c = fftconvolve(pad, psf, mode="same")[n:-n, n:-n]
+    return c * (g.sum() / c.sum()) if c.sum() > 0 else c
+
+
+def star_saturation(img, stars, band, conv, scale, nexp, saturation, psf):
+    """Per-star saturation from the --wcs-cat catalogue. flux0 is recovered from the
+    clean image itself (Doga renormalises it to the summed flux of the stars in the frame).
+    Returns (image with the excess light of saturated stars removed if 'cap', n saturated)."""
+    p = DET[band]
+    n = img.shape[0]
+    m = stars["mag_" + band].to_numpy(float)
+    px, py = stars.px.to_numpy(float), stars.py.to_numpy(float)
+    inside = np.isfinite(m) & (px >= 0.5) & (px < n + 0.5) & (py >= 0.5) & (py < n + 0.5)
+    rel = np.where(inside, 10 ** (-0.4 * (np.where(np.isfinite(m), m, 99) - SPISEA_MAG0)), 0.0)
+    flux0 = float(np.clip(img, 0, None).sum()) / rel.sum() if rel.sum() > 0 else 0.0
+    e = rel * flux0 * scale * conv                              # electrons per star
+    cap = p["fw"] * nexp / p["peak"]
+    sat = e > cap
+    if saturation == "cap" and sat.any():
+        excess = np.where(sat, (e - cap) / conv / scale, 0.0)     # back to Doga flux units
+        img = img - render_like_doga(px[sat], py[sat], excess[sat], n, psf)
+    return img, int(sat.sum()), flux0
+
+
+def noisy_band(img, hdr, band, exptime, nexp, distance, saturation, rng, stars=None, psf=None):
     p = DET[band]
     d_hdr = float(hdr.get("DISTANCE", 400.0))
     d = distance or d_hdr
     pix_pc = float(hdr["PIXSCALE"])
     native_pc = d * p["scale"] * ARCSEC_RAD
+    conv = electrons_per_flux(band) * exptime                  # flux -> electrons
+    scale = (d_hdr / d) ** 2
+    img = img.astype(float)
+    nsatstar = flux0 = None
+    if stars is not None and "mag_" + band in stars:
+        img, nsatstar, flux0 = star_saturation(img, stars, band, conv, scale, nexp, saturation, psf)
     k = rebin_factor(pix_pc, native_pc, img.shape[0])
-    sig = block_sum(np.clip(img.astype(float), 0, None), k) * (d_hdr / d) ** 2
+    sig = block_sum(np.clip(img, 0, None), k) * scale
     pix_pc *= k
     n_nat = (pix_pc / native_pc) ** 2
-    conv = electrons_per_flux(band) * exptime                  # flux -> electrons
     s = sig * conv
     cap = p["fw"] * nexp / p["peak"]
     sat = s > cap
-    if saturation == "cap":
+    if saturation == "cap" and nsatstar is None:
         s = np.where(sat, cap, s)
     bg = (p["sky"] + p["dark"]) * n_nat * exptime
     counts = rng.poisson(s + bg).astype(float)
@@ -112,6 +170,10 @@ def noisy_band(img, hdr, band, exptime, nexp, distance, saturation, rng):
     h["E_PER_F"] = (conv, "electrons per unit of Doga flux")
     h["NSATPIX"] = (int(sat.sum()), f"pixels over full well ({saturation})")
     h["SATMODE"] = (saturation, "cap: capped at full well; keep: flagged only")
+    h["SATMETH"] = ("star" if nsatstar is not None else "pixel", "saturation per catalogue star or per pixel")
+    if nsatstar is not None:
+        h["NSATSTAR"] = (nsatstar, "catalogue stars over full well")
+        h["FLUX0"] = (flux0, "SPISEA flux0 recovered from image + catalogue")
     return out.astype(np.float32), h
 
 
@@ -125,6 +187,11 @@ def main():
     ap.add_argument("--saturation", choices=["keep", "cap"], default="keep",
                     help="keep (default): flag only; cap: cap at the full well (crude, see doc)")
     ap.add_argument("--param", nargs="*", default=[], help="override, e.g. UV.sky=0.001 R.rn=3.5")
+    ap.add_argument("--catalog", choices=["auto", "off"], default="auto",
+                    help="auto: per-star saturation from <label>_stars.csv.gz (doga_run --wcs-cat) "
+                         "when it exists; off: per-pixel")
+    ap.add_argument("--psf-sigma-pix", type=float, default=1.5,
+                    help="Gaussian PSF for removing saturated light when synthetic_cluster is missing")
     ap.add_argument("--only", default="*", help="glob on file names, e.g. 'M3000_*_t10Myr_*'")
     ap.add_argument("--shard-index", type=int, default=0)
     ap.add_argument("--n-shards", type=int, default=1)
@@ -160,6 +227,13 @@ def main():
         if os.path.exists(out) and not a.overwrite:
             continue
         rng = np.random.default_rng(zlib.crc32(f.encode()))       # reproducible per image
+        stars, psf, psf_src = None, None, None
+        cat = os.path.join(src, f.replace("_SPISEA.fits", "_stars.csv.gz"))
+        if a.catalog == "auto" and os.path.exists(cat):
+            import pandas as pd
+            stars = pd.read_csv(cat)
+            with fits.open(os.path.join(src, f)) as _h:
+                psf, psf_src = doga_psf(_h[1].data.shape[0], a.psf_sigma_pix)
         with fits.open(os.path.join(src, f)) as hdul:
             new = [fits.PrimaryHDU(header=hdul[0].header)]
             for hdu in hdul[1:]:
@@ -169,7 +243,9 @@ def main():
                     new.append(hdu.copy())
                     continue
                 img, h = noisy_band(hdu.data, hdu.header, band, a.exptime, a.nexp,
-                                    a.distance, a.saturation, rng)
+                                    a.distance, a.saturation, rng, stars, psf)
+                if psf_src and stars is not None:
+                    h["PSFSRC"] = (psf_src[:60], "PSF used to remove saturated light")
                 nsat[band] = nsat.get(band, 0) + (h["NSATPIX"] > 0)
                 new.append(fits.ImageHDU(data=img, header=h, name=band))
         fits.HDUList(new).writeto(out + ".tmp", overwrite=True)

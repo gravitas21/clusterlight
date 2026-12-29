@@ -210,3 +210,25 @@ reproduction the band is typically +-13 per cent of R_eff(EFF).
 against Doga's current scripts (1536 image-option combinations), the fit-background recovery,
 age parsing, CCM89, the noise sigma, the bootstrap and the half-mass radius. Run after
 Doga changes her code: a failure names the patch whose anchor moved.
+
+## Per-star saturation, three projections, star cache, size-mass
+**Per-star saturation.** When an image has a `--wcs-cat` catalogue, `add_noise.py` decides
+saturation star by star (SPISEA flux0 recovered from the clean image; exact on tests) and
+`--saturation cap` removes each saturated star's excess light with Doga's PSF
+(synthetic_cluster; Gaussian fallback offline, header PSFSRC). Headers NSATSTAR, FLUX0, SATMETH.
+On the stand-in: empirical R_eff 0.58 -> 0.60 pc with per-star capping (the per-pixel cap gave 2.4 pc).
+
+**Three projections as realizations.** After the `proj_yz` and `proj_zx` runs:
+`ONLY_PROJ3=1 bash ~/clusterlight/submit_all.sh` combines xy/yz/zx into `clusterlight/proj3`
+(runs NNxy/NNyz/NNzx, column phys_run), runs Doga's average and the plots. Error bands
+resample whole physical runs (block bootstrap), so they are not understated.
+
+**Star cache.** `--star-cache /scratch/nyd2jp/clusterlight/star_cache` (in EXT) caches each
+snapshot's star table (positions, velocities, mass, kstar, epoch, bound flag) and the SPISEA
+photometry, filled per star as needed, keyed by label and age source. Projections, selection,
+field, dust and frame variants share it; images are identical with and without (tested).
+Allowed on the reproduction too.
+
+**Size-mass.** `plot_size_mass.py --work W`: R_eff vs mass (bound stellar mass from
+`half_mass.csv` if present, else the M_cl label) at 3/10/20 Myr, by eps_ff, with bootstrap
+error bars and the PHANGS/LEGUS relation (Brown & Gnedin 2021; check A, B in the paper).

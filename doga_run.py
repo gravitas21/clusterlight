@@ -374,6 +374,97 @@ def apply_extinction(head, av=0.0, av_sigma=0.0, rv=3.1):
                   "extinction header")
 
 
+STAR_CACHE_CODE = """
+
+class _CachedStars:   # [doga_run --star-cache] stand-in for nbody6tools' particle set
+    def __init__(self, **cols):
+        self.__dict__.update(cols)
+
+    def __getitem__(self, m):
+        return _CachedStars(**{k: np.asarray(v)[m] for k, v in self.__dict__.items()})
+
+
+_STAR_COLS = ("x", "y", "z", "vx", "vy", "vz", "mass", "kstar", "epoch", "name")
+
+
+def _star_cache_file(label):
+    return os.path.join(STAR_CACHE_DIR, label + ".npz")
+
+
+def _atomic_savez(path, **arrs):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as fh:
+        np.savez(fh, **arrs)
+    os.replace(tmp, path)
+
+
+def _load_star_cache(path):
+    z = dict(np.load(path))
+    st = _CachedStars(**{k: z[k] for k in _STAR_COLS}, idx=np.arange(len(z["x"])))
+    return st, z["bound"].astype(bool)
+
+
+def _save_star_cache(path, st, bound):
+    _atomic_savez(path, bound=np.asarray(bound, bool),
+                  **{k: np.asarray(getattr(st, k), float if k != "name" else np.int64) for k in _STAR_COLS})
+
+
+def _cached_photo(path, idx, age_myr, mass, iso_grid):
+    z = dict(np.load(path))
+    n = len(z["x"])
+    done = z.get("photo_done", np.zeros(n, bool))
+    miss = ~done[idx]
+    if miss.any():
+        q = iso_grid.query(age_myr[miss], mass[miss])
+        for c, v in q.items():
+            col = z.get("photo_" + c, np.full(n, np.nan))
+            col[idx[miss]] = v
+            z["photo_" + c] = col
+        done[idx[miss]] = True
+        z["photo_done"] = done
+        _atomic_savez(path, **z)
+    print(f"    [doga_run --star-cache] photometry: {int((~miss).sum())} cached, {int(miss.sum())} computed")
+    return {k[6:]: z[k][idx] for k in z if k.startswith("photo_") and k != "photo_done"}
+"""
+
+
+def apply_star_cache(head, cache_dir, agesrc="doga"):
+    """Per-snapshot cache of the star table (positions, velocities, mass, kstar,
+    per-star epoch, bound flag) and of the SPISEA photometry, filled lazily per star.
+    Keyed by image label and age source; projection, selection, field, dust and the
+    frame do not change it, so variants share it. Outputs are identical with or without."""
+    if not cache_dir:
+        return head
+    d = os.path.join(os.path.abspath(cache_dir), agesrc)
+    head = _patch(head,
+                  "    sn = Reader.read_snapshot(folder, time=time)\n"
+                  "    n_total = len(sn.stars.x)\n\n"
+                  "    stars_all = attach_epoch(sn, folder)\n"
+                  "    stars_all.to_center()\n"
+                  "    stars_all.to_center_velocity()\n\n"
+                  "    bound_mask = stars_all.bound_indexes()\n",
+                  "    _cf = _star_cache_file(label)   # [doga_run --star-cache]\n"
+                  "    if os.path.exists(_cf):\n"
+                  "        stars_all, bound_mask = _load_star_cache(_cf)\n"
+                  "        n_total = len(stars_all.x)\n"
+                  "        print(f\"    [doga_run --star-cache] stars from {_cf}\")\n"
+                  "    else:\n"
+                  "        sn = Reader.read_snapshot(folder, time=time)\n"
+                  "        n_total = len(sn.stars.x)\n"
+                  "        stars_all = attach_epoch(sn, folder)\n"
+                  "        stars_all.to_center()\n"
+                  "        stars_all.to_center_velocity()\n"
+                  "        bound_mask = np.asarray(stars_all.bound_indexes(), bool)\n"
+                  "        _save_star_cache(_cf, stars_all, bound_mask)\n"
+                  "        stars_all, bound_mask = _load_star_cache(_cf)\n",
+                  "star-cache stars")
+    head = _patch(head, "photo = iso_grid.query(age_myr, mass)",
+                  "photo = _cached_photo(_cf, np.asarray(stars.idx)[valid_mass], age_myr, mass, iso_grid)",
+                  "star-cache photometry")
+    return head + f"\n\nSTAR_CACHE_DIR = {d!r}\n" + STAR_CACHE_CODE
+
+
 def apply_extensions(head, dark_remnants=False, proj="xy", wcs_cat=False):
     if dark_remnants:   # her own TODO (comment above the line): kstar>=10 emit no light
         head = _patch(head, "is_remnant = np.zeros_like(mass, dtype=bool)",
@@ -492,6 +583,10 @@ def main():
     x.add_argument("--av-sigma", type=float, default=0.0,
                    help="differential extinction: log-normal scatter of per-star A_V")
     x.add_argument("--rv", type=float, default=3.1, help="R_V for CCM89")
+    ap.add_argument("--star-cache", default=None,
+                    help="image step: cache star tables and photometry per snapshot here "
+                         "(e.g. /scratch/nyd2jp/clusterlight/star_cache); shared by variants, "
+                         "outputs unchanged")
     t = ap.add_argument_group("ages (image step)")
     t.add_argument("--ages", default=None,
                    help="ages to render in Myr, e.g. 0.5:20:0.5 or 0.5:5:0.5,6:20:1 "
@@ -540,6 +635,8 @@ def main():
         head = apply_extensions(head, a.dark_remnants, a.proj, a.wcs_cat)
         head = apply_age_source(head, a.sev_name_fix, a.birth_ages)
         head = apply_extinction(head, a.av, a.av_sigma, a.rv)
+        head = apply_star_cache(head, a.star_cache and no_standard(a.star_cache),
+                                "birth" if a.birth_ages else "sevname" if a.sev_name_fix else "doga")
         if ages:
             body = apply_ages_body(body)
         if ext:

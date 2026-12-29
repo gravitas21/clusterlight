@@ -30,16 +30,17 @@ def _src(step):
 def test_image_patches_every_combination():
     head, _ = _src("image")
     n = 0
-    for (proj, al, fov, pm, fld, dr, wc, sv, ba, av) in itertools.product(
+    for (proj, al, fov, pm, fld, dr, wc, sv, ba, av, sc) in itertools.product(
             d.PROJ_AXES, [0, 1], [None, 15.0], [None, 3.0], [None, "/x.csv"], [0, 1], [0, 1],
-            [0, 1], [0, 1], [(0, 0), (1.0, 0.3)]):
+            [0, 1], [0, 1], [(0, 0), (1.0, 0.3)], [None, "/tmp/cache"]):
         h = d.apply_selection(head, proj, al, fov, pm, 0.4, fld)
         h = d.apply_extensions(h, dr, proj, wc)
         h = d.apply_age_source(h, sv, ba)
         h = d.apply_extinction(h, av[0], av[1], 3.1)
+        h = d.apply_star_cache(h, sc)
         compile(h, "image", "exec")
         n += 1
-    assert n == 3 * 2 ** 9
+    assert n == 3 * 2 ** 10
 
 
 def test_image_body_age_labels():
@@ -100,6 +101,39 @@ def test_noise_matches_analytic_sigma():
     sig = np.sqrt((p["sky"] + p["dark"]) * hh["NATPIX"] * 1000 + 2 * hh["NATPIX"] * p["rn"] ** 2)
     assert abs(img.std() / (sig / hh["E_PER_F"]) - 1) < 0.02
     assert abs(img.mean()) < 0.01 * img.std()
+
+
+def test_per_star_saturation_recovers_flux0_and_excess():
+    import add_noise as an
+    import pandas as pd
+    rng = np.random.default_rng(5)
+    n, f0 = 128, 3e-7
+    st = pd.DataFrame(dict(px=rng.uniform(20, 108, 300), py=rng.uniform(20, 108, 300),
+                           mag_R=rng.uniform(3, 20, 300)))
+    psf, _ = an.doga_psf(n, 1.5)
+    flux = f0 * 10 ** (-0.4 * (st.mag_R.to_numpy() - an.SPISEA_MAG0))
+    img = an.render_like_doga(st.px.to_numpy(), st.py.to_numpy(), flux, n, psf)
+    conv = an.electrons_per_flux("R") * 1000.0
+    out, nsat, rec = an.star_saturation(img, st, "R", conv, 1.0, 2, "cap", psf)
+    cap = an.DET["R"]["fw"] * 2 / an.DET["R"]["peak"]
+    e = flux * conv
+    assert abs(rec / f0 - 1) < 1e-6 and nsat == int((e > cap).sum()) > 0
+    assert abs((img.sum() - out.sum()) / (np.clip(e - cap, 0, None).sum() / conv) - 1) < 1e-6
+
+
+def test_block_bootstrap_keeps_views_together():
+    import pandas as pd
+    from boot import boot_stat
+    rng = np.random.default_rng(6)
+    v = rng.lognormal(0, 0.3, 20)
+    rows = [dict(g="a", run=f"{i:02d}{p}", phys_run=f"{i:02d}", r_eff_pc=v[i], reliable=True)
+            for i in range(20) for p in ("xy", "yz", "zx")]
+    m = pd.DataFrame(rows)
+    blk = boot_stat(m, "r_eff_pc_mean", ["g"]).iloc[0]
+    one = boot_stat(m[m.run.str.endswith("xy")].drop(columns="phys_run"), "r_eff_pc_mean", ["g"]).iloc[0]
+    naive = boot_stat(m.drop(columns="phys_run"), "r_eff_pc_mean", ["g"]).iloc[0]
+    w = lambda b: b.hi - b.lo
+    assert abs(w(blk) / w(one) - 1) < 0.35 and w(naive) < 0.75 * w(blk)
 
 
 def test_bootstrap_band_brackets_median():
