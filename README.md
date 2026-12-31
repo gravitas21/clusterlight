@@ -170,6 +170,7 @@ WORK=$C/noise_30s   NOISE_SRC=$C/repro NOISE_EXT="--exptime 30"            bash 
 | `plot_size_mass.py --work W` | R_eff vs mass at 3/10/20 Myr with the PHANGS/LEGUS relation (Brown & Gnedin 2021; check A, B in the paper) | by hand |
 | `compare_variants.py` | overlays R_eff vs age of several WORKs; prints the spread between them | by hand |
 | `check_ages.py RUN_DIR` | Doga's per-star ages vs gradual.97 birth times | by hand |
+| `cmd_spread.py table` / `plot` | CMD magnitude spreads (F555W-F814W bins 2.39-3.74) per run vs time from snapshots + MIST isochrones (`data/iso_mist_hst`): quartile-tail (Zhang), inter-quartile range, 3σ-clipped; intrinsic and ONC-like (pairs < 400 au merged, Da Rio+12 A_V errors). `plot` adds the ONC (`data/onc_spread_dario.json`) | `sbatch -J spread --array=0-19 --export=ALL,STEP=spread clusterlight.slurm`, then `STEP=spreadplot` |
 
 `compare_variants.py --mcl 3000 --sigma sigma0p1 --variants "Doga (xy)=$C/repro" "yz=$C/proj_yz" "zx=$C/proj_zx"`
 gives the orientation scatter. `boot.py` holds the bootstrap used by the plots.

@@ -1,0 +1,18 @@
+{
+ "qt": [
+  2.695,
+  2.5446,
+  2.835
+ ],
+ "iqr": [
+  1.0937,
+  1.0514,
+  1.1821
+ ],
+ "clip": [
+  2.0491,
+  1.9524,
+  2.1953
+ ],
+ "_note": "ONC (Da Rio+09 V,I x Da Rio+12 A_V, matched < 1 arcsec; R_V = 3.1 dereddening; V-I as F555W-F814W); [value, p16, p84] from 500 bootstraps"
+}

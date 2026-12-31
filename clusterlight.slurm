@@ -4,6 +4,7 @@
 # Usage (submit_all.sh does this):  sbatch -J <step> --export=ALL,STEP=<step> [--array=...] clusterlight.slurm
 #   STEP = iso | image | noise | center | fit | merge | avg | plot | sweep | color | bound
 #          | halfmass (array, NHM shards) | halfplot | combine (3 projections -> WORK) | dustvis (WORK vs REF)
+#          | spread (array, NSP shards; CMD magnitude spreads per run) | spreadplot
 #   WORK = output folder (default: the reproduction, /scratch/nyd2jp/clusterlight/repro)
 #   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" or
 #          "--all-stars --fov 20 --pm-cut 3 --pm-err 0.4 --field $HOME/clusterlight/field.csv" (needs its own WORK)
@@ -51,4 +52,6 @@ P
   halfplot) for c in r_eff_pc_median r_eff_efffit_pc_median; do
               python $R/half_mass.py plot --work $W --col $c || true
             done ;;
+  spread) python $R/cmd_spread.py table --work $W --mcl ${SP_MCL:-3000} $SP_EXT --shard-index $I --n-shards ${NSP:-20} ;;
+  spreadplot) python $R/cmd_spread.py plot --work $W --onc $R/data/onc_spread_dario.json ;;
 esac

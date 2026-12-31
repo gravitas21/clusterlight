@@ -205,3 +205,18 @@ if __name__ == "__main__":
                 print("FAIL", name, "--", type(e).__name__, e)
     print(f"{fails} failed" if fails else "all passed")
     sys.exit(1 if fails else 0)
+
+
+def test_cmd_spreads_on_known_bins():
+    """Quartile-tail = top-quartile mean - bottom-quartile mean; IQR = P75 - P25; clipping drops a far outlier."""
+    import cmd_spread as cs
+    rng = np.random.default_rng(0)
+    c = np.repeat(cs.EDGES[:-1] + 0.1, 400)
+    m = np.tile(np.linspace(0, 1, 400), 6)                     # uniform 0..1 in every bin
+    assert abs(cs.spread_qt(c, m) - 0.75) < 0.01                # 0.875 - 0.125
+    assert abs(cs.spread_iqr(c, m) - 0.5) < 0.01
+    m2 = m.copy(); m2[::400] = 50.0                              # one huge outlier per bin
+    assert cs.spread_qt(c, m2) > 0.8 and abs(cs.spread_clip(c, m2) - cs.spread_qt(c, m)) < 0.02
+    assert np.isnan(cs.spread_qt(c[:10], m[:10]))               # too few stars per bin
+    f5, f8, keep = cs.merge_close(np.array([0, 1e-3, 5.0]), np.zeros(3), np.ones(3), np.ones(3))  # 206 au pair + loner
+    assert keep.sum() == 2 and f5[keep].max() == 2.0
