@@ -1,0 +1,24 @@
+# Kuhn et al. 2019, ApJ 870, 32 (arXiv:1807.02115): young Milky Way clusters/associations with Gaia kinematics.
+# Digitized from the vector Figure 16 (top row, sigma_1D vs M_cl / r_hm / age) in the arXiv source by pairing the
+# markers that share sigma_1D across panels. 17 of 18 systems recovered (one overlaps in the r_hm panel).
+# Check: the ONC comes out at r_hm = 0.891 pc vs the 0.9 pc the paper adopts.
+# Columns: state (embedded / partial / revealed), logM and Mcl = system mass [Msun] (X-ray luminosity function,
+# ~0.25 dex), r_hm_pc = median projected distance of members [pc], age_myr = median Age_JX (Getman+14) [Myr].
+state,logM,Mcl,r_hm_pc,age_myr
+embedded,2.75,562,1.259,1.047
+embedded,3.2,1585,1.585,1.202
+partial,3.6,3981,0.891,1.349
+partial,2.42,263,0.758,1.622
+embedded,2.77,589,1.023,1.738
+embedded,2.74,550,0.708,1.778
+partial,3.6,3981,2.138,1.778
+revealed,3.21,1622,1.288,1.862
+partial,3.91,8128,2.454,1.905
+partial,4.14,13803,2.042,2.239
+partial,3.03,1072,1.445,2.291
+partial,3.96,9121,2.57,2.344
+revealed,2.88,759,1.288,2.399
+revealed,3.32,2089,2.291,2.692
+revealed,2.72,525,1.318,2.884
+revealed,3.68,4786,2.344,3.09
+revealed,3.81,6456,2.042,3.236

@@ -193,6 +193,37 @@ def test_half_mass_radius_of_uniform_disc():
     assert abs(half_radius(r, np.ones_like(r)) - 1 / np.sqrt(2)) < 0.005
 
 
+def test_star_count_radius_of_uniform_disc_with_field_and_offset():
+    from half_mass import number_radius
+    rng = np.random.default_rng(5)
+    n = 200000
+    r, th = np.sqrt(rng.uniform(0, 1, n)), rng.uniform(0, 2 * np.pi, n)
+    p = np.c_[r * np.cos(th), r * np.sin(th)] + [3.0, -2.0]      # disc of radius 1, off-centre
+    assert abs(number_radius(p) - 1 / np.sqrt(2)) < 0.01          # median distance, centre found
+    assert abs(number_radius(p, field=0.5) - 0.5 / np.sqrt(2)) < 0.01   # only stars inside the field
+
+
+def test_emergence_fractions_and_time():
+    from emergence import emergence_time, seen_fractions
+    f = seen_fractions([0.5, 1.2, 2.0, 6.0])       # A/A_V = 0.2 / 0.6 / 1.0
+    assert f == {"f160": 0.75, "f814": 0.5, "f555": 0.25}     # A_V = 6 is 1.2 mag in F160W
+    t = np.array([0, 1, 2, 3, 4.0])
+    assert abs(emergence_time(t, [0, 0.2, 0.5, 1.0, 1.0], 0.99) - 2.98) < 1e-9
+    assert np.isnan(emergence_time(t, [0, 0.1, 0.2, 0.3, 0.4]))
+    assert emergence_time(t, [0, 0.6, 0.4, 0.7, 1.0], 0.5) < 1.0    # running maximum: dips ignored
+
+
+def test_observed_cluster_tables():
+    from plot_obs_sizes import load_obs
+    bg, ku = load_obs()
+    assert len(bg) == 5105 and (bg.r_eff_pc > 0).all() and bg.age_myr.max() > 100
+    young = bg[(bg.age_myr >= 1) & (bg.age_myr <= 10)]
+    assert 1300 < len(young) < 1600
+    assert len(ku) == 17 and abs(ku.r_hm_pc.min() - 0.708) < 0.01
+    onc = ku.iloc[(ku.r_hm_pc - 0.9).abs().argmin()]                # adopted 0.9 pc in the paper
+    assert abs(onc.r_hm_pc - 0.9) < 0.02 and 3000 < onc.Mcl < 5000
+
+
 if __name__ == "__main__":
     fails = 0
     for name, f in sorted(globals().items()):

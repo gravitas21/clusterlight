@@ -8,9 +8,10 @@ x axis: the bound stellar mass (median over runs) from W/half_mass.csv when it e
 (half_mass.py, ONLY_HALFMASS=1); else the M_cl label, which is not the stellar mass,
 so then no observed relation is drawn. y: Doga's median R_eff over runs, with 16-84
 per cent bootstrap error bars from the per-run table. Rows: Sigma_cloud; columns: ages.
-Observed relation (dashed): R_eff = A (M / 1e4 Msun)^B pc, default A, B for the
-PHANGS-HST/LEGUS cluster fit of Brown & Gnedin (2021): CHECK the numbers against the
-paper before using the figure. Writes W/plots_sizemass/.
+Observed relation (dashed): R_eff = A (M / 1e4 Msun)^B pc; default A = 2.548 pc, B = 0.242,
+the all-ages LEGUS fit of Brown & Gnedin 2021 (arXiv:2106.12420, Table 2; checked). Their
+1-10 Myr fit is A = 2.365, B = 0.180 (--obs 2.365 0.180). For the clusters themselves and
+the Milky Way systems of Kuhn+19 use plot_obs_sizes.py. Writes W/plots_sizemass/.
 """
 import argparse
 import os
@@ -75,7 +76,7 @@ for r, s in enumerate(sig):
         if stellar and not a.no_obs:
             mm = np.logspace(1.5, 5, 50)
             x.plot(mm, a.obs[0] * (mm / 1e4) ** a.obs[1], "--", color="0.45", lw=1.2,
-                   label="PHANGS/LEGUS fit (check)" if (r, c) == (0, 0) else None)
+                   label="LEGUS fit (Brown & Gnedin 21)" if (r, c) == (0, 0) else None)
         x.set_xscale("log")
         x.set_yscale("log")
         x.set_title(r"$\Sigma_{\rm cloud}$=%s g cm$^{-2}$, %g Myr" % (s.replace("sigma", "").replace("p", "."), age),

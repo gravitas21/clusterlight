@@ -10,6 +10,11 @@ table  reads the snapshots (same stars as Doga's image step: snowballing-bound,
        half-mass radius in the xy (Doga's), yz and zx planes and the 3D one:
        W/half_mass.csv.shard<I>. Remnants count: they carry mass, if not light.
        Needs no images, so it works on the reproduction as it is.
+       Star-count radii as observers measure them (Kuhn et al. 2019: median projected
+       distance of members from the centre), stars >= --hn-mmin Msun, mean of the
+       xy/yz/zx projections: rhn_sel (the selected stars, about the cluster centre) and
+       rhn_field (all stars, bound or not, inside a --hn-field pc aperture about the
+       iterated projected median centre, like a survey field).
 plot   joins the shards with Doga's per-run table (W/master_params_spisea_cassum26.csv)
        on (mcl, sigma, eps_ff, run, age) and plots R_eff / R_hm(xy) vs age by eps_ff,
        median over runs with a 16-84 per cent bootstrap band, one figure per mass,
@@ -41,6 +46,30 @@ def radii(x, y, z, m):
     return dict(rhm_xy=half_radius(np.hypot(x, y), m), rhm_yz=half_radius(np.hypot(y, z), m),
                 rhm_zx=half_radius(np.hypot(z, x), m),
                 rhm_3d=half_radius(np.sqrt(x * x + y * y + z * z), m))
+
+
+def number_radius(p, field=np.inf, r_centre=3.0, n_iter=10):
+    """Median distance of 2D points p (N x 2) from the iterated median centre of the
+    points within r_centre pc, counting only points within `field` pc of that centre."""
+    c = np.median(p, axis=0)
+    for _ in range(n_iter):
+        r = np.hypot(*(p - c).T)
+        if (r < r_centre).sum() <= 10:
+            break
+        c = np.median(p[r < r_centre], axis=0)
+    r = np.hypot(*(p - c).T)
+    r = r[r < field]
+    return float(np.median(r)) if len(r) else np.nan
+
+
+def number_radii(x, y, z, sel, field):
+    """rhn_sel: selected stars about (0, 0) (already centred); rhn_field: all given stars,
+    median centre, inside the field. Both averaged over the three projections."""
+    out = {}
+    pl = ((x, y), (y, z), (z, x))
+    out["rhn_sel"] = float(np.mean([np.median(np.hypot(u[sel], v[sel])) for u, v in pl]))
+    out["rhn_field"] = float(np.mean([number_radius(np.c_[u, v], field) for u, v in pl]))
+    return out
 
 
 def table(a):
@@ -78,10 +107,15 @@ def table(a):
             sel &= (m > 0) & np.isfinite(m)
             if sel.sum() < 10:
                 continue
-            x, y, z = (np.asarray(v, float)[sel] for v in (st.x, st.y, st.z))
+            xa, ya, za = (np.asarray(v, float) for v in (st.x, st.y, st.z))
+            x, y, z = xa[sel], ya[sel], za[sel]
+            lit = np.isfinite(m) & (m >= a.hn_mmin)
+            hn = number_radii(xa[lit], ya[lit], za[lit], sel[lit], a.hn_field) if (sel & lit).sum() >= 10 \
+                else dict(rhn_sel=np.nan, rhn_field=np.nan)
             rows.append(dict(mcl=mcl, sigma=sigma, eps_ff=e, run=run, age_myr=float(age),
                              n_sel=int(sel.sum()), n_total=n_tot, m_sel=float(m[sel].sum()),
-                             **radii(x, y, z, m[sel])))
+                             m_total=float(m[np.isfinite(m) & (m > 0)].sum()),
+                             **radii(x, y, z, m[sel]), **hn))
     out = os.path.join(a.work, f"half_mass.csv.shard{a.shard_index}")
     pd.DataFrame(rows).to_csv(out, index=False)
     print("wrote", out, len(rows), "rows")
@@ -154,6 +188,8 @@ def main():
     ap.add_argument("--eps", nargs="*")
     ap.add_argument("--ages", default="1:20:1")
     ap.add_argument("--all-stars", action="store_true", help="table: all stars, not only bound")
+    ap.add_argument("--hn-mmin", type=float, default=0.1, help="table: star-count radii use stars >= this mass")
+    ap.add_argument("--hn-field", type=float, default=5.0, help="table: rhn_field aperture radius (pc)")
     ap.add_argument("--shard-index", type=int, default=0)
     ap.add_argument("--n-shards", type=int, default=1)
     ap.add_argument("--band", default="R")

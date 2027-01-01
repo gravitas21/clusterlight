@@ -5,6 +5,8 @@
 #   STEP = iso | image | noise | center | fit | merge | avg | plot | sweep | color | bound
 #          | halfmass (array, NHM shards) | halfplot | combine (3 projections -> WORK) | dustvis (WORK vs REF)
 #          | spread (array, NSP shards; CMD magnitude spreads per run) | spreadplot
+#          | emergence (array, NEM shards; time hidden by the gas, all masses) | emplot
+#          | obsplot (model sizes vs LEGUS / Kuhn+19; OBS_EXT e.g. "--age 3")
 #   WORK = output folder (default: the reproduction, /scratch/nyd2jp/clusterlight/repro)
 #   EXT  = image-step extensions, e.g. "--dark-remnants --proj yz --wcs-cat" or
 #          "--all-stars --fov 20 --pm-cut 3 --pm-err 0.4 --field $HOME/clusterlight/field.csv" (needs its own WORK)
@@ -54,4 +56,7 @@ P
             done ;;
   spread) python $R/cmd_spread.py table --work $W --mcl ${SP_MCL:-3000} $SP_EXT --shard-index $I --n-shards ${NSP:-20} ;;
   spreadplot) python $R/cmd_spread.py plot --work $W --onc $R/data/onc_spread_dario.json ;;
+  emergence) python $R/emergence.py table --work $W $EM_EXT --shard-index $I --n-shards ${NEM:-16} ;;
+  emplot) python $R/emergence.py plot --work $W ;;
+  obsplot) python $R/plot_obs_sizes.py --work $W $OBS_EXT ;;
 esac

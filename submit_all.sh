@@ -7,7 +7,11 @@
 #   ONLY_BOUND=1 bash ~/clusterlight/submit_all.sh (just the bound-fraction plots, from FITS headers)
 #   ONLY_PROJ3=1 bash ~/clusterlight/submit_all.sh (xy+yz+zx as realizations -> clusterlight/proj3, then avg and plots)
 #   WORK=.../gasdust ONLY_DUSTVIS=1 bash ~/clusterlight/submit_all.sh (light escaping the gas, vs REF=repro)
-#   ONLY_HALFMASS=1 bash ~/clusterlight/submit_all.sh (R_hm from the snapshots, then R_eff/R_hm plots)
+#   ONLY_HALFMASS=1 bash ~/clusterlight/submit_all.sh (R_hm and star-count radii from the snapshots, then R_eff/R_hm
+#     plots and the comparison with observed clusters, plots_obs/)
+#   ONLY_OBS=1 bash ~/clusterlight/submit_all.sh (just the observed-cluster comparison, OBS_EXT for options)
+#   ONLY_EMERGENCE=1 bash ~/clusterlight/submit_all.sh (time hidden by the gas, all masses -> clusterlight/emergence;
+#     EM_EXT e.g. "--scale 0.3" with EM_WORK=.../emergence_s0p3)
 #   WORK=/scratch/nyd2jp/clusterlight/noise_1000s NOISE_SRC=/scratch/nyd2jp/clusterlight/repro NOISE_EXT="--exptime 1000" bash ~/clusterlight/submit_all.sh
 #     (noise instead of iso+image; then centre, fit ... on the noisy copies)
 #   WORK=/scratch/nyd2jp/clusterlight/allstars EXT="--all-stars --fov 20" FIT_EXT="--fit-bg" SKIP_ISO=1 bash ~/clusterlight/submit_all.sh
@@ -32,7 +36,16 @@ fi
 if [ -n "$ONLY_HALFMASS" ]; then
   NH=${NHM:-16}
   j=$(sub -J halfmass -t 6:00:00 --array=0-$((NH-1)) --export=ALL,STEP=halfmass,NHM=$NH $S); echo "halfmass $j"
-  j=$(sub -J halfplot -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=halfplot $S); echo "halfplot $j"; exit
+  j=$(sub -J halfplot -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=halfplot $S); echo "halfplot $j"
+  j=$(sub -J obsplot -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=obsplot $S); echo "obsplot $j"; exit
+fi
+if [ -n "$ONLY_OBS" ]; then
+  j=$(sub -J obsplot -t 0:30:00 --export=ALL,STEP=obsplot $S); echo "obsplot $j"; exit
+fi
+if [ -n "$ONLY_EMERGENCE" ]; then
+  export WORK=${EM_WORK:-/scratch/nyd2jp/clusterlight/emergence}; mkdir -p $WORK; NE=${NEM:-16}
+  j=$(sub -J emergence -t 6:00:00 --array=0-$((NE-1)) --export=ALL,STEP=emergence,NEM=$NE $S); echo "emergence $j"
+  j=$(sub -J emplot -t 0:30:00 --dependency=afterok:$j --export=ALL,STEP=emplot $S); echo "emplot $j"; exit
 fi
 if [ -n "$ONLY_BOUND" ]; then
   j=$(sub -J bound -t 1:00:00 --export=ALL,STEP=bound $S); echo "bound  $j"; exit

@@ -164,10 +164,12 @@ WORK=$C/noise_30s   NOISE_SRC=$C/repro NOISE_EXT="--exptime 30"            bash 
 | `plot_eff_sweep.py` | R_eff vs age by eps_ff, 16-84% bootstrap band (`--boot 0` off) | `sweep` step |
 | `plot_color_gradients.py` | `ratio`: R_eff(F275W)/R_eff(F814W), R_eff(F435W)/R_eff(F814W); `profile`: radial colour change | `color` step, `ONLY_COLOR=1` |
 | `plot_bound_fraction.py` | NBOUND/NTOTAL vs age from headers (NSTARS/NTOTAL for selection variants) | `ONLY_BOUND=1` |
-| `half_mass.py table` / `plot` | projected (xy/yz/zx) and 3D half-mass radii from snapshots; R_eff/R_hm vs age | `ONLY_HALFMASS=1` |
+| `half_mass.py table` / `plot` | projected (xy/yz/zx) and 3D half-mass radii from snapshots; star-count radii `rhn_sel` (bound stars ≥ 0.1 M☉) and `rhn_field` (all stars ≥ 0.1 M☉ inside a 5 pc field about the median centre, as Kuhn+19 measure r_hm); `m_total`; R_eff/R_hm vs age | `ONLY_HALFMASS=1` |
 | `combine_projections.py` | xy/yz/zx as realizations in `proj3` (run NNxy..., column phys_run); bands resample whole runs | `ONLY_PROJ3=1` |
 | `plot_dust_visibility.py` | fraction of light escaping the gas per band vs age (WORK over REF), and residual gas mass | `WORK=$C/gasdust ONLY_DUSTVIS=1` |
-| `plot_size_mass.py --work W` | R_eff vs mass at 3/10/20 Myr with the PHANGS/LEGUS relation (Brown & Gnedin 2021; check A, B in the paper) | by hand |
+| `plot_size_mass.py --work W` | R_eff vs mass at 3/10/20 Myr with the LEGUS relation (Brown & Gnedin 2021, all ages: A = 2.548 pc, B = 0.242, checked in the paper) | by hand |
+| `plot_obs_sizes.py --work W` | model sizes vs observed young clusters: R vs age per mass (light R_eff solid, star-count `rhn_field` dashed) with LEGUS clusters of matching stellar mass (age-binned) and Kuhn+19; mass–radius plane at `--age` with the Brown & Gnedin 1–10 Myr fit. Data in `data/obs/` (provenance in the file headers) | `obsplot` step, `ONLY_OBS=1`; also after `ONLY_HALFMASS=1` |
+| `emergence.py table` / `plot` | how long the residual gas hides the stars (smooth gas sphere of `gas_dust.py`, `--scale`): fraction of stars ≥ 0.1 M☉ dimmed < 1 mag in F160W/F814W/F555W vs time, and the median stellar age when 99% are seen, vs stellar mass, with the HST/JWST emergence times of Pedrini+26 and PHANGS-JWST | `ONLY_EMERGENCE=1` (WORK `$C/emergence`, `EM_EXT`, `EM_WORK`) |
 | `compare_variants.py` | overlays R_eff vs age of several WORKs; prints the spread between them | by hand |
 | `check_ages.py RUN_DIR` | Doga's per-star ages vs gradual.97 birth times | by hand |
 | `cmd_spread.py table` / `plot` | CMD magnitude spreads (F555W-F814W bins 2.39-3.74) per run vs time from snapshots + MIST isochrones (`data/iso_mist_hst`): quartile-tail (Zhang), inter-quartile range, 3σ-clipped; intrinsic and ONC-like (pairs < 400 au merged, Da Rio+12 A_V errors). `plot` adds the ONC (`data/onc_spread_dario.json`) | `sbatch -J spread --array=0-19 --export=ALL,STEP=spread clusterlight.slurm`, then `STEP=spreadplot` |
@@ -182,7 +184,7 @@ gives the orientation scatter. `boot.py` holds the bootstrap used by the plots.
 | `EXT` / `FIT_EXT` | image-step / fit-step options |
 | `SKIP_ISO=1` | skip the isochrone step |
 | `NOISE_SRC`, `NOISE_EXT` | noise step on NOISE_SRC instead of iso + image |
-| `ONLY_COLOR`, `ONLY_BOUND`, `ONLY_HALFMASS`, `ONLY_PROJ3`, `ONLY_DUSTVIS` | just that analysis on existing outputs (`REF` = reference folder for dustvis) |
+| `ONLY_COLOR`, `ONLY_BOUND`, `ONLY_HALFMASS`, `ONLY_PROJ3`, `ONLY_DUSTVIS`, `ONLY_OBS`, `ONLY_EMERGENCE` | just that analysis on existing outputs (`REF` = reference folder for dustvis; `OBS_EXT`, `EM_EXT`, `EM_WORK` for the last two) |
 | `NFIT`, `NNOISE`, `NHM` | shard counts (8, 8, 16) |
 
 ## 10. Tests
