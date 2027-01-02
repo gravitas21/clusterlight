@@ -130,12 +130,17 @@ def table(a):
 
 
 def summarise(d):
-    """Per run: t99 in F555W (since formation began), median stellar age then, final stellar mass."""
+    """Per run: t99 in F555W (since formation began), median stellar age then, final stellar mass.
+    Runs not 99% seen by the last time analysed get t99 = inf (hidden = True), so medians count them
+    as late rather than dropping them; t_end, star_age_end and f555_end record where they stopped."""
     out = []
     for key, g in d.sort_values("age_myr").groupby(["mcl", "sigma", "eps_ff", "run"]):
         t99 = emergence_time(g.age_myr.to_numpy(), g.f555.to_numpy())
-        sa = float(np.interp(t99, g.age_myr, g.star_age_median)) if np.isfinite(t99) else np.nan
-        out.append(dict(zip(["mcl", "sigma", "eps_ff", "run"], key), t99_f555=t99, star_age_at_t99=sa,
+        hidden = not np.isfinite(t99)          # not 99% seen by the last time analysed: t99 > t_end
+        sa = np.inf if hidden else float(np.interp(t99, g.age_myr, g.star_age_median))
+        out.append(dict(zip(["mcl", "sigma", "eps_ff", "run"], key), t99_f555=np.inf if hidden else t99,
+                        star_age_at_t99=sa, hidden=hidden, t_end=float(g.age_myr.max()),
+                        star_age_end=float(g.star_age_median.iloc[-1]), f555_end=float(g.f555.iloc[-1]),
                         t50_f555=emergence_time(g.age_myr.to_numpy(), g.f555.to_numpy(), 0.5),
                         m_stars=float(g.m_stars.max())))
     return pd.DataFrame(out)
@@ -180,31 +185,46 @@ def plot(a):
         print("wrote", p)
     s = summarise(d)
     s.to_csv(os.path.join(a.work, "emergence_summary.csv"), index=False)
-    fig, axs = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
-    for ax, (col, lab) in zip(axs, (("t99_f555", "time since formation began"),
-                                    ("star_age_at_t99", "median stellar age at emergence"))):
+    fig, axs = plt.subplots(1, 2, figsize=(14, 4.8), sharey=True)
+    for ax, (col, lab, lim) in zip(axs, (("t99_f555", "time since formation began", "t_end"),
+                                         ("star_age_at_t99", "median stellar age at emergence", "star_age_end"))):
         ax.fill_between([700, 2500], 7, 8, color="#7a0177", alpha=0.25, lw=0, label=r"Pedrini+26, $\sim10^3\,M_\odot$: 7–8 Myr")
         ax.fill_between([6000, 25000], 4.6, 5.2, color="#7a0177", alpha=0.45, lw=0, label=r"Pedrini+26, most massive: ~5 Myr")
         ax.axhspan(0, 4, color="0.85", alpha=0.5, lw=0, label="PHANGS-JWST cloud scale: < 4 Myr")
         for j, sg in enumerate(sorted(s.sigma.unique())):
             for i, e in enumerate(sorted(s.eps_ff.unique())):
-                q = s[(s.sigma == sg) & (s.eps_ff == e)].groupby("mcl").agg(m=("m_stars", "median"), y=(col, "median"),
-                                                                           lo=(col, lambda v: v.quantile(0.16)),
-                                                                           hi=(col, lambda v: v.quantile(0.84)))
+                q = s[(s.sigma == sg) & (s.eps_ff == e)].groupby("mcl").agg(
+                    m=("m_stars", "median"), y=(col, "median"), lo=(col, lambda v: v.quantile(0.16)),
+                    hi=(col, lambda v: v.quantile(0.84)), floor=(lim, "median"))
                 if not len(q):
                     continue
-                ax.errorbar(q.m * (1 + 0.06 * (EPS_ORDER.index(e) - 2 if e in EPS_ORDER else 0)), q.y, yerr=[q.y - q.lo, q.hi - q.y], fmt="o-" if j == 0 else "^--",
-                            color=ecol(e), ms=6, capsize=2, lw=1.3, mfc=ecol(e) if j == 0 else "w",
+                q["m"] = q.m * (1 + 0.06 * (EPS_ORDER.index(e) - 2 if e in EPS_ORDER else 0))
+                up = ~np.isfinite(q.y)                        # most runs still hidden: lower limit
+                q["y"] = np.where(up, q.floor, q.y)
+                q["lo"] = np.where(up, q.floor, q.lo)
+                q["hi"] = np.where(np.isfinite(q.hi), q.hi, q.y)   # upper error unknown past t_end
+                kw = dict(color=ecol(e), ms=6, mfc=ecol(e) if j == 0 else "w")
+                ax.plot(q.m, q.y, "-" if j == 0 else "--", color=ecol(e), lw=1.3)
+                ok = q[~up]
+                ax.errorbar(ok.m, ok.y, yerr=[ok.y - ok.lo, ok.hi - ok.y], fmt="o" if j == 0 else "^",
+                            capsize=2, lw=1.3, **kw,
                             label=(r"$\varepsilon_{\rm ff}$ = %.2f" % (int(e[6:]) / 100)) if j == 0 else None)
+                if up.any():
+                    lw_ = q[up]
+                    ax.errorbar(lw_.m, lw_.y, yerr=0.9, lolims=True, fmt="o" if j == 0 else "^", capsize=3,
+                                lw=1.3, **kw)
         ax.set_xscale("log")
         ax.set_xlabel(r"stellar mass [$M_\odot$]")
         ax.set_title(lab, fontsize=12)
         ax.tick_params(which="both", direction="in", top=True, right=True)
     axs[0].set_ylabel("time until 99% of stars are seen in F555W (Myr)")
-    axs[1].legend(frameon=False, fontsize=8.5, loc="upper right")
-    fig.text(0.99, 0.01, r"circles/solid: $\Sigma_{\rm cloud}$ = 0.1, triangles/dashed: 1.0; Pedrini clocks start at the onset of "
-             "ionization (+≲1–2 Myr deeply embedded before); smooth gas sphere", ha="right", fontsize=8, color="0.4")
-    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    h, l = axs[0].get_legend_handles_labels()
+    fig.legend(h, l, frameon=False, fontsize=9, loc="center right")
+    t_end = s.t_end.max()
+    fig.text(0.01, 0.01, r"circles/solid: $\Sigma_{\rm cloud}$ = 0.1, triangles/dashed: 1.0; arrows: most runs still hidden "
+             "at %g Myr, the last time analysed (lower limits)\nPedrini clocks start at the onset of ionization "
+             "(+≲1–2 Myr deeply embedded before); smooth gas sphere" % t_end, ha="left", fontsize=8, color="0.4")
+    fig.tight_layout(rect=(0, 0.06, 0.83, 1))
     p = os.path.join(out, "summary.png")
     fig.savefig(p, dpi=160)
     print("wrote", p)

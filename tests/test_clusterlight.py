@@ -224,6 +224,18 @@ def test_observed_cluster_tables():
     assert abs(onc.r_hm_pc - 0.9) < 0.02 and 3000 < onc.Mcl < 5000
 
 
+def test_emergence_summary_keeps_hidden_runs_as_late():
+    import pandas as pd
+    from emergence import summarise
+    t = np.arange(1, 11.0)
+    rows = [dict(mcl=3000, sigma="sigma0p1", eps_ff="sfe_ff001", run=r, age_myr=a, m_stars=1.0,
+                 star_age_median=a / 2, f555=min(1.0, a / k)) for r, k in (("01", 4), ("02", 50)) for a in t]
+    s = summarise(pd.DataFrame(rows)).set_index("run")
+    assert abs(s.t99_f555["01"] - 3.96) < 1e-9 and not s.hidden["01"]
+    assert np.isinf(s.t99_f555["02"]) and s.hidden["02"] and s.t_end["02"] == 10 and s.star_age_end["02"] == 5
+    assert np.isinf(s.t99_f555.median())             # a hidden run counts as late, not dropped
+
+
 if __name__ == "__main__":
     fails = 0
     for name, f in sorted(globals().items()):
