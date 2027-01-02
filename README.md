@@ -184,6 +184,7 @@ gives the orientation scatter. `boot.py` holds the bootstrap used by the plots.
 | `EXT` / `FIT_EXT` | image-step / fit-step options |
 | `SKIP_ISO=1` | skip the isochrone step |
 | `NOISE_SRC`, `NOISE_EXT` | noise step on NOISE_SRC instead of iso + image |
+| `MEM` | memory per halfmass / emergence shard (default 32G) |
 | `ONLY_COLOR`, `ONLY_BOUND`, `ONLY_HALFMASS`, `ONLY_PROJ3`, `ONLY_DUSTVIS`, `ONLY_OBS`, `ONLY_EMERGENCE` | just that analysis on existing outputs (`REF` = reference folder for dustvis; `OBS_EXT`, `EM_EXT`, `EM_WORK` for the last two) |
 | `NFIT`, `NNOISE`, `NHM` | shard counts (8, 8, 16) |
 
